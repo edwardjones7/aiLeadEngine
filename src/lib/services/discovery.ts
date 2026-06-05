@@ -1,0 +1,1637 @@
+// ============================================================
+// Lead Discovery Pipeline
+// Searches Apollo for ICP-matching leads, scores with Claude,
+// and enriches qualified leads via Serper + Claude.
+// ============================================================
+
+import { prisma } from "@/lib/prisma";
+import {
+  searchPeople,
+  enrichPersonById,
+  apolloPersonToLead,
+  type ApolloPerson,
+  type ApolloSearchResult,
+  type ApolloPersonSearchParams,
+} from "./apollo";
+import { trackUsage, estimateCostCents } from "./cost-tracking";
+import {
+  gatherMultiSourceData,
+  formatForClaudeAnalysis,
+  type EnrichmentFeatures,
+} from "./enrichment-provider";
+import { parseApifyAgentIds, runApifyAgent } from "./apify";
+import {
+  hasAnySourceData,
+  hasMeaningfulEnrichmentContent,
+  sanitizeEnrichmentText,
+  sanitizeStructuredArray,
+} from "./enrichment-quality";
+
+// ============================================================
+// Types
+// ============================================================
+
+interface DiscoveryOptions {
+  icpId?: string;
+  maxLeads?: number;
+  userId: string;
+  jobId: string;
+  enrichmentFeatures?: Partial<EnrichmentFeatures>;
+  apifyDiscoveryEnabled?: boolean;
+  apifyDiscoveryActorId?: string | null;
+}
+
+interface LogEntry {
+  ts: string;
+  msg: string;
+  type: "info" | "success" | "error" | "warn";
+}
+
+interface DiscoveryProgress {
+  phase: "SEARCHING" | "DEDUPLICATING" | "SCORING" | "ENRICHING" | "COMPLETE" | "FAILED";
+  searched: number;
+  deduplicated: number;
+  created: number;
+  scored: number;
+  qualified: number;
+  enriched: number;
+  errors: Array<{ leadId?: string; phase: string; message: string }>;
+  logs: LogEntry[];
+}
+
+export interface DiscoveryResult {
+  jobId: string;
+  totalSearched: number;
+  totalCreated: number;
+  totalScored: number;
+  totalQualified: number;
+  totalDisqualified: number;
+  totalEnriched: number;
+  errors: Array<{ leadId?: string; phase: string; message: string }>;
+  durationMs: number;
+}
+
+// ============================================================
+// Logging Helper
+// ============================================================
+
+function addLog(
+  progress: DiscoveryProgress,
+  msg: string,
+  type: LogEntry["type"] = "info"
+): void {
+  progress.logs.push({ ts: new Date().toISOString(), msg, type });
+}
+
+function parseConcurrency(
+  rawValue: string | undefined,
+  fallback: number,
+  min = 1,
+  max = 20
+): number {
+  const parsed = Number(rawValue);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(parsed)));
+}
+
+// ============================================================
+// Apollo Size Range Mapping
+// ============================================================
+
+const APOLLO_SIZE_RANGES = [
+  { min: 1, max: 10, label: "1,10" },
+  { min: 11, max: 50, label: "11,50" },
+  { min: 51, max: 200, label: "51,200" },
+  { min: 201, max: 500, label: "201,500" },
+  { min: 501, max: 1000, label: "501,1000" },
+  { min: 1001, max: 5000, label: "1001,5000" },
+  { min: 5001, max: 10000, label: "5001,10000" },
+];
+
+function companySizeToApolloRanges(
+  min?: number | null,
+  max?: number | null
+): string[] {
+  if (!min && !max) return [];
+  const effectiveMin = min || 1;
+  const effectiveMax = max || 10000;
+  return APOLLO_SIZE_RANGES
+    .filter((r) => r.max >= effectiveMin && r.min <= effectiveMax)
+    .map((r) => r.label);
+}
+
+// ============================================================
+// ICP → Apollo Parameter Mapping
+// ============================================================
+
+interface IcpRecord {
+  id: string;
+  name: string;
+  isActive: boolean;
+  targetTitles: string;
+  targetSeniority: string;
+  companySizeMin: number | null;
+  companySizeMax: number | null;
+  targetIndustries: string;
+  targetLocations: string | null;
+  richDescription: string;
+  painPoints: string;
+  buyingTriggers: string;
+  disqualifiers: string;
+  apolloSearchParams: string | null;
+  scoreThreshold: number;
+}
+
+export function mapIcpToApolloParams(icp: IcpRecord): ApolloPersonSearchParams {
+  // If ICP has explicit Apollo search params override, use those
+  if (icp.apolloSearchParams) {
+    try {
+      return JSON.parse(icp.apolloSearchParams) as ApolloPersonSearchParams;
+    } catch {
+      // Fall through to build from fields
+    }
+  }
+
+  const params: ApolloPersonSearchParams = {};
+
+  const titles = safeParseArray(icp.targetTitles);
+  if (titles.length) params.person_titles = titles;
+
+  const seniority = safeParseArray(icp.targetSeniority);
+  if (seniority.length) {
+    // Apollo expects lowercase with underscores: "vp", "director", "c_suite", "owner", "manager"
+    params.person_seniorities = seniority.map((s) =>
+      s.toLowerCase().replace(/[-\s]+/g, "_")
+    );
+  }
+
+  const industries = safeParseArray(icp.targetIndustries);
+  if (industries.length) params.q_organization_keyword_tags = industries;
+
+  const locations = icp.targetLocations ? safeParseArray(icp.targetLocations) : [];
+  if (locations.length) params.person_locations = locations;
+
+  const sizeRanges = companySizeToApolloRanges(icp.companySizeMin, icp.companySizeMax);
+  if (sizeRanges.length) params.organization_num_employees_ranges = sizeRanges;
+
+  return params;
+}
+
+function safeParseArray(json: string): string[] {
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+// ============================================================
+// API Key Helpers (reads from SystemSettings like existing routes)
+// ============================================================
+
+export async function getSystemSetting(key: string): Promise<string | null> {
+  const setting = await prisma.systemSetting.findUnique({ where: { key } });
+  const dbValue = setting?.value?.trim() || null;
+
+  const envKeyMap: Record<string, string> = {
+    anthropicApiKey: "ANTHROPIC_API_KEY",
+    serperApiKey: "SERPER_API_KEY",
+    apolloApiKey: "APOLLO_API_KEY",
+    firecrawlApiKey: "FIRECRAWL_API_KEY",
+    jinaApiKey: "JINA_API_KEY",
+    closeApiKey: "CLOSE_API_KEY",
+    apifyApiKey: "APIFY_API_TOKEN",
+  };
+
+  const envKey = envKeyMap[key];
+  const envValue = envKey ? process.env[envKey]?.trim() || null : null;
+  const isSecret = /apikey|token|secret|password/i.test(key);
+  const isMasked = (value: string | null) => !!value && /^\*{3,}/.test(value);
+
+  if (!isSecret) {
+    return dbValue || envValue || null;
+  }
+
+  // Secret settings can be masked in DB UI (e.g., "***a7a3"), which is not usable.
+  // Prefer a real DB value, otherwise fall back to environment variable.
+  if (dbValue && !isMasked(dbValue)) return dbValue;
+  if (envValue && !isMasked(envValue)) return envValue;
+
+  return null;
+}
+
+function parseBooleanSetting(
+  value: string | null | undefined,
+  fallback: boolean
+): boolean {
+  if (value == null) return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return fallback;
+  return ["1", "true", "yes", "on"].includes(normalized);
+}
+
+function parseApifyAgentReference(agentRef: string): {
+  agentType: "ACTOR" | "TASK";
+  agentId: string;
+} {
+  const normalized = agentRef.trim();
+  const lower = normalized.toLowerCase();
+
+  if (lower.startsWith("task:")) {
+    return { agentType: "TASK", agentId: normalized.slice(5).trim() };
+  }
+  if (lower.startsWith("task/")) {
+    return { agentType: "TASK", agentId: normalized.slice(5).trim() };
+  }
+  return { agentType: "ACTOR", agentId: normalized };
+}
+
+function normalizeDomain(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
+    return new URL(normalized).hostname.replace(/^www\./i, "") || null;
+  } catch {
+    const withoutProtocol = trimmed
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .split("/")[0]
+      .trim();
+    return withoutProtocol || null;
+  }
+}
+
+interface ClaudeApiResponse {
+  text: string;
+  usage: { input_tokens: number; output_tokens: number };
+}
+
+async function callClaudeApi(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userMessage: string,
+  maxTokens: number = 4096
+): Promise<ClaudeApiResponse> {
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system: systemPrompt,
+      messages: [{ role: "user", content: userMessage }],
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Claude API error (${response.status}): ${errorText}`);
+  }
+
+  const result = await response.json();
+  const text = result.content?.[0]?.text;
+  if (!text) throw new Error("No text response from Claude");
+
+  const usage = {
+    input_tokens: result.usage?.input_tokens || 0,
+    output_tokens: result.usage?.output_tokens || 0,
+  };
+
+  // Track Claude usage
+  const costCents = estimateCostCents({
+    claudeInputTokens: usage.input_tokens,
+    claudeOutputTokens: usage.output_tokens,
+  }, model);
+
+  void trackUsage({
+    claudeInputTokens: usage.input_tokens,
+    claudeOutputTokens: usage.output_tokens,
+    estimatedCostCents: costCents,
+  });
+
+  return { text, usage };
+}
+
+function parseJsonFromClaude<T>(text: string): T {
+  const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const jsonString = jsonMatch ? jsonMatch[1].trim() : text.trim();
+  return JSON.parse(jsonString) as T;
+}
+
+// ============================================================
+// Deduplication
+// ============================================================
+
+export async function deduplicateResults(
+  people: ApolloPerson[]
+): Promise<ApolloPerson[]> {
+  const apolloIds = people.map((p) => p.id).filter(Boolean);
+  const emails = people
+    .map((p) => p.email)
+    .filter((e): e is string => !!e);
+
+  const existingLeads = await prisma.lead.findMany({
+    where: {
+      OR: [
+        ...(apolloIds.length > 0 ? [{ apolloPersonId: { in: apolloIds } }] : []),
+        ...(emails.length > 0 ? [{ email: { in: emails } }] : []),
+      ],
+    },
+    select: { apolloPersonId: true, email: true },
+  });
+
+  const existingApolloIds = new Set(
+    existingLeads.map((l) => l.apolloPersonId).filter(Boolean)
+  );
+  const existingEmails = new Set(
+    existingLeads.map((l) => l.email?.toLowerCase()).filter(Boolean)
+  );
+
+  return people.filter((p) => {
+    if (existingApolloIds.has(p.id)) return false;
+    if (p.email && existingEmails.has(p.email.toLowerCase())) return false;
+    return true;
+  });
+}
+
+// ============================================================
+// Create Leads from Apollo Data
+// ============================================================
+
+export async function createLeads(
+  people: ApolloPerson[],
+  userId: string,
+  batchId?: string,
+  source?: string
+): Promise<string[]> {
+  const leadIds: string[] = [];
+
+  for (const person of people) {
+    try {
+      const leadData = apolloPersonToLead(person);
+      const lead = await prisma.lead.create({
+        data: {
+          ...leadData,
+          status: "DISCOVERED",
+          createdById: userId,
+          ...(batchId ? { batchId } : {}),
+          ...(source ? { source } : {}),
+        },
+      });
+      leadIds.push(lead.id);
+    } catch (err) {
+      // Skip leads that fail to create (e.g., unique constraint on apolloPersonId)
+      console.error(`Failed to create lead for ${person.name}:`, err);
+    }
+  }
+
+  return leadIds;
+}
+
+interface ApifyLeadCandidate {
+  firstName: string;
+  lastName: string;
+  companyName: string;
+  email?: string | null;
+  phone?: string | null;
+  linkedinUrl?: string | null;
+  title?: string | null;
+  seniority?: string | null;
+  companyDomain?: string | null;
+  companyLinkedinUrl?: string | null;
+  companySize?: string | null;
+  industry?: string | null;
+  companyLocation?: string | null;
+  companyDescription?: string | null;
+}
+
+export interface ApifyLeadIngestResult {
+  leadIds: string[];
+  parsed: number;
+  skipped: number;
+  duplicates: number;
+}
+
+function getValueByPath(
+  record: Record<string, unknown>,
+  path: string
+): unknown {
+  const parts = path.split(".");
+  let current: unknown = record;
+
+  for (const part of parts) {
+    if (!current || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+
+  return current;
+}
+
+function pickString(
+  record: Record<string, unknown>,
+  paths: string[]
+): string | null {
+  for (const path of paths) {
+    const value = getValueByPath(record, path);
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+    if (typeof value === "number" || typeof value === "boolean") {
+      return String(value);
+    }
+  }
+  return null;
+}
+
+function splitName(fullName: string | null): { firstName: string; lastName: string } {
+  if (!fullName) return { firstName: "Unknown", lastName: "Contact" };
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: "Unknown", lastName: "Contact" };
+  const firstName = parts.shift() || "Unknown";
+  const lastName = parts.join(" ") || "Contact";
+  return { firstName, lastName };
+}
+
+function candidateFromApifyItem(item: unknown): ApifyLeadCandidate | null {
+  if (!item || typeof item !== "object") return null;
+  const record = item as Record<string, unknown>;
+
+  const firstNameRaw = pickString(record, [
+    "firstName",
+    "first_name",
+    "givenName",
+    "given_name",
+  ]);
+  const lastNameRaw = pickString(record, [
+    "lastName",
+    "last_name",
+    "surname",
+    "familyName",
+    "family_name",
+  ]);
+  const fullName = pickString(record, [
+    "name",
+    "fullName",
+    "full_name",
+    "profileName",
+    "profile_name",
+  ]);
+  const split = splitName(fullName);
+
+  const firstName = firstNameRaw || split.firstName;
+  const lastName = lastNameRaw || split.lastName;
+
+  const companyName =
+    pickString(record, [
+      "companyName",
+      "company_name",
+      "company.name",
+      "organization",
+      "organizationName",
+      "organization_name",
+      "company",
+      "employer",
+    ]) ||
+    normalizeDomain(
+      pickString(record, [
+        "companyDomain",
+        "company_domain",
+        "domain",
+        "website",
+        "companyWebsite",
+        "companyUrl",
+        "company.url",
+      ])
+    );
+
+  if (!companyName) return null;
+
+  const linkedinCandidate = pickString(record, [
+    "linkedinUrl",
+    "linkedin_url",
+    "linkedin",
+    "profileUrl",
+    "profile_url",
+    "url",
+  ]);
+  const linkedinUrl =
+    linkedinCandidate && /linkedin\.com/i.test(linkedinCandidate)
+      ? linkedinCandidate
+      : null;
+
+  return {
+    firstName,
+    lastName,
+    companyName,
+    email: pickString(record, [
+      "email",
+      "workEmail",
+      "work_email",
+      "businessEmail",
+      "professionalEmail",
+    ]),
+    phone: pickString(record, [
+      "phone",
+      "phoneNumber",
+      "phone_number",
+      "mobile",
+      "mobilePhone",
+    ]),
+    linkedinUrl,
+    title: pickString(record, ["title", "jobTitle", "job_title", "position"]),
+    seniority: pickString(record, ["seniority", "jobSeniority", "job_seniority"]),
+    companyDomain: normalizeDomain(
+      pickString(record, [
+        "companyDomain",
+        "company_domain",
+        "domain",
+        "website",
+        "companyWebsite",
+        "companyUrl",
+        "company.url",
+      ])
+    ),
+    companyLinkedinUrl: pickString(record, [
+      "companyLinkedinUrl",
+      "company_linkedin_url",
+      "company.linkedinUrl",
+      "company.linkedin_url",
+    ]),
+    companySize: pickString(record, [
+      "companySize",
+      "company_size",
+      "employeeCount",
+      "employee_count",
+      "company.employeeCount",
+    ]),
+    industry: pickString(record, ["industry", "companyIndustry", "company.industry"]),
+    companyLocation: pickString(record, [
+      "companyLocation",
+      "company_location",
+      "location",
+      "company.location",
+    ]),
+    companyDescription: pickString(record, [
+      "companyDescription",
+      "company_description",
+      "company.description",
+      "description",
+      "about",
+    ]),
+  };
+}
+
+export async function createLeadsFromApifyDatasetItems(
+  datasetItems: unknown[],
+  userId: string,
+  options?: {
+    batchId?: string;
+    maxToCreate?: number;
+    source?: string;
+  }
+): Promise<ApifyLeadIngestResult> {
+  const parsedCandidates = datasetItems
+    .map((item) => candidateFromApifyItem(item))
+    .filter((candidate): candidate is ApifyLeadCandidate => Boolean(candidate));
+
+  if (parsedCandidates.length === 0) {
+    return { leadIds: [], parsed: 0, skipped: datasetItems.length, duplicates: 0 };
+  }
+
+  const deduped: ApifyLeadCandidate[] = [];
+  const seen = new Set<string>();
+  for (const candidate of parsedCandidates) {
+    const key =
+      candidate.email?.toLowerCase() ||
+      candidate.linkedinUrl?.toLowerCase() ||
+      `${candidate.firstName.toLowerCase()}|${candidate.lastName.toLowerCase()}|${candidate.companyName.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(candidate);
+  }
+
+  const limit = options?.maxToCreate && options.maxToCreate > 0
+    ? options.maxToCreate
+    : deduped.length;
+  const selected = deduped.slice(0, limit);
+  const emails = selected
+    .map((candidate) => candidate.email?.toLowerCase().trim())
+    .filter((value): value is string => Boolean(value));
+  const linkedins = selected
+    .map((candidate) => candidate.linkedinUrl?.toLowerCase().trim())
+    .filter((value): value is string => Boolean(value));
+
+  const existing = emails.length === 0 && linkedins.length === 0
+    ? []
+    : await prisma.lead.findMany({
+        where: {
+          OR: [
+            ...(emails.length > 0 ? [{ email: { in: emails } }] : []),
+            ...(linkedins.length > 0 ? [{ linkedinUrl: { in: linkedins } }] : []),
+          ],
+        },
+        select: { email: true, linkedinUrl: true },
+      });
+  const existingEmails = new Set(
+    existing
+      .map((lead) => lead.email?.toLowerCase().trim())
+      .filter((value): value is string => Boolean(value))
+  );
+  const existingLinkedins = new Set(
+    existing
+      .map((lead) => lead.linkedinUrl?.toLowerCase().trim())
+      .filter((value): value is string => Boolean(value))
+  );
+
+  const leadIds: string[] = [];
+  let duplicates = 0;
+  for (const candidate of selected) {
+    const candidateEmail = candidate.email?.toLowerCase().trim();
+    const candidateLinkedin = candidate.linkedinUrl?.toLowerCase().trim();
+    if (
+      (candidateEmail && existingEmails.has(candidateEmail)) ||
+      (candidateLinkedin && existingLinkedins.has(candidateLinkedin))
+    ) {
+      duplicates++;
+      continue;
+    }
+
+    try {
+      const lead = await prisma.lead.create({
+        data: {
+          firstName: candidate.firstName,
+          lastName: candidate.lastName,
+          email: candidate.email || null,
+          phone: candidate.phone || null,
+          linkedinUrl: candidate.linkedinUrl || null,
+          title: candidate.title || null,
+          seniority: candidate.seniority || null,
+          companyName: candidate.companyName,
+          companyDomain: candidate.companyDomain || null,
+          companyLinkedinUrl: candidate.companyLinkedinUrl || null,
+          companySize: candidate.companySize || null,
+          industry: candidate.industry || null,
+          companyLocation: candidate.companyLocation || null,
+          companyDescription: candidate.companyDescription || null,
+          status: "DISCOVERED",
+          source: options?.source || "APIFY_ACTOR",
+          createdById: userId,
+          ...(options?.batchId ? { batchId: options.batchId } : {}),
+        },
+      });
+      leadIds.push(lead.id);
+      if (candidateEmail) existingEmails.add(candidateEmail);
+      if (candidateLinkedin) existingLinkedins.add(candidateLinkedin);
+    } catch {
+      // Skip malformed/duplicate rows without failing the whole run.
+      duplicates++;
+    }
+  }
+
+  return {
+    leadIds,
+    parsed: parsedCandidates.length,
+    duplicates,
+    skipped: Math.max(datasetItems.length - parsedCandidates.length, 0),
+  };
+}
+
+// ============================================================
+// Score a Single Lead
+// ============================================================
+
+const ICP_SCORING_PROMPT = `You are an expert B2B sales analyst specializing in Ideal Customer Profile (ICP) scoring. Your job is to analyze a lead against an ICP definition and produce a precise score with detailed reasoning.
+
+You must respond with ONLY a valid JSON object (no markdown, no explanation outside JSON) with this exact structure:
+{
+  "score": <number 0-100>,
+  "reasoning": "<detailed explanation of the score>",
+  "painSignals": ["<signal 1>", "<signal 2>"],
+  "timing": {
+    "score": "<hot|warm|nurture>",
+    "reasoning": "<explanation of timing assessment>"
+  }
+}
+
+Scoring Criteria:
+- Title/Role Match (0-25 points): How well does the contact's title match the target titles and seniority?
+- Company Fit (0-25 points): Does the company match size, industry, and location requirements?
+- Pain Signal Alignment (0-25 points): Based on the company description and context, how likely are they experiencing the defined pain points?
+- Timing/Trigger Signals (0-25 points): Are there indicators of buying urgency?
+
+Timing Scores:
+- "hot": Score 80+, strong buying signals, active pain, recent trigger events
+- "warm": Score 50-79, moderate fit, some pain signals, worth engaging
+- "nurture": Score below 50, long-term potential but not ready now
+
+Disqualifiers should result in a score of 0-10 with clear reasoning.`;
+
+async function scoreLead(
+  leadId: string,
+  icp: IcpRecord,
+  userId: string,
+  anthropicApiKey: string,
+  claudeModel: string
+): Promise<boolean> {
+  const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+  if (!lead) throw new Error(`Lead ${leadId} not found`);
+
+  await prisma.lead.update({
+    where: { id: leadId },
+    data: { status: "SCORING" },
+  });
+
+  try {
+    const titles = safeParseArray(icp.targetTitles);
+    const seniority = safeParseArray(icp.targetSeniority);
+    const industries = safeParseArray(icp.targetIndustries);
+    const locations = icp.targetLocations ? safeParseArray(icp.targetLocations) : [];
+
+    const userMessage = `Score this lead against the ICP definition.
+
+LEAD:
+- Name: ${lead.firstName} ${lead.lastName}
+- Title: ${lead.title || "Unknown"}
+- Seniority: ${lead.seniority || "Unknown"}
+- Company: ${lead.companyName}
+- Domain: ${lead.companyDomain || "Unknown"}
+- Company Size: ${lead.companySize || "Unknown"}
+- Industry: ${lead.industry || "Unknown"}
+- Location: ${lead.companyLocation || "Unknown"}
+- Company Description: ${lead.companyDescription || "No description available"}
+- LinkedIn: ${lead.linkedinUrl || "Not available"}
+
+ICP DEFINITION: "${icp.name}"
+- Description: ${icp.richDescription}
+- Target Titles: ${titles.join(", ")}
+- Target Seniority: ${seniority.join(", ")}
+- Company Size Range: ${icp.companySizeMin || "Any"} - ${icp.companySizeMax || "Any"} employees
+- Target Industries: ${industries.join(", ")}
+- Target Locations: ${locations.join(", ") || "Any"}
+- Pain Points: ${icp.painPoints}
+- Buying Triggers: ${icp.buyingTriggers}
+- Disqualifiers: ${icp.disqualifiers}`;
+
+    const { text: responseText } = await callClaudeApi(
+      anthropicApiKey,
+      claudeModel,
+      ICP_SCORING_PROMPT,
+      userMessage,
+      2048
+    );
+
+    const result = parseJsonFromClaude<{
+      score: number;
+      reasoning: string;
+      painSignals: string[];
+      timing: { score: string; reasoning: string };
+    }>(responseText);
+
+    const qualified = result.score >= icp.scoreThreshold;
+    const newStatus = qualified ? "QUALIFIED" : "DISQUALIFIED";
+
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: {
+        icpScore: result.score,
+        icpScoreReasoning: result.reasoning,
+        painSignals: JSON.stringify(result.painSignals),
+        timingScore: result.timing.score,
+        timingReasoning: result.timing.reasoning,
+        scoredAt: new Date(),
+        status: newStatus,
+      },
+    });
+
+    await prisma.activity.create({
+      data: {
+        leadId,
+        userId,
+        type: "LEAD_SCORED",
+        title: `Lead scored: ${result.score}/100`,
+        description: `${qualified ? "Qualified" : "Disqualified"} — ${result.reasoning}`.slice(0, 500),
+        metadata: JSON.stringify({
+          icpScore: result.score,
+          timingScore: result.timing.score,
+          status: newStatus,
+          batch: true,
+        }),
+      },
+    });
+
+    return qualified;
+  } catch (error) {
+    // Reset status so lead can be manually retried
+    await prisma.lead
+      .update({ where: { id: leadId }, data: { status: "DISCOVERED" } })
+      .catch(() => {});
+    throw error;
+  }
+}
+
+// ============================================================
+// Enrich a Single Lead (mirrors enrich/route.ts pattern)
+// ============================================================
+
+export async function enrichSingleLead(
+  leadId: string,
+  userId: string,
+  serperApiKey: string,
+  anthropicApiKey: string,
+  claudeModel: string,
+  features?: Partial<EnrichmentFeatures>
+): Promise<void> {
+  const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+  if (!lead) throw new Error(`Lead ${leadId} not found`);
+
+  await prisma.lead.update({
+    where: { id: leadId },
+    data: { status: "ENRICHING" },
+  });
+
+  try {
+    // Gather data from all sources in parallel (search + scraping + social)
+    // In bulk/pipeline mode, scraping & social are disabled for speed
+    const multiSourceData = await gatherMultiSourceData(
+      {
+        firstName: lead.firstName,
+        lastName: lead.lastName,
+        companyName: lead.companyName,
+        companyDomain: lead.companyDomain,
+        linkedinUrl: lead.linkedinUrl,
+        title: lead.title,
+        industry: lead.industry,
+      },
+      serperApiKey,
+      features
+    );
+
+    if (!hasAnySourceData(multiSourceData)) {
+      throw new Error(
+        "No enrichment source data was found for this lead (search/scraping/social returned empty)."
+      );
+    }
+
+    // Store raw enrichment data for audit trail (batched for performance)
+    const rawDataEntries: Array<{
+      leadId: string;
+      source: string;
+      query: string;
+      rawData: string;
+    }> = [];
+
+    for (const result of multiSourceData.searchResults) {
+      const query = (result as Record<string, unknown>).query as string || "search";
+      rawDataEntries.push({
+        leadId,
+        source: "serper",
+        query,
+        rawData: JSON.stringify(result),
+      });
+    }
+
+    for (const page of multiSourceData.websiteData.pages) {
+      rawDataEntries.push({
+        leadId,
+        source: "scraper",
+        query: page.url,
+        rawData: JSON.stringify({ title: page.title, content: page.content.slice(0, 5000) }),
+      });
+    }
+
+    if (multiSourceData.socialData.posts.length > 0) {
+      rawDataEntries.push({
+        leadId,
+        source: "social",
+        query: `${lead.firstName} ${lead.lastName} social activity`,
+        rawData: JSON.stringify(multiSourceData.socialData),
+      });
+    }
+
+    if (multiSourceData.apifyData.items.length > 0) {
+      rawDataEntries.push({
+        leadId,
+        source: "apify",
+        query: multiSourceData.apifyData.runId || "apify-actor-run",
+        rawData: JSON.stringify({
+          runId: multiSourceData.apifyData.runId,
+          status: multiSourceData.apifyData.status,
+          items: multiSourceData.apifyData.items,
+        }),
+      });
+    }
+
+    // Single batch write instead of N individual writes
+    if (rawDataEntries.length > 0) {
+      await prisma.enrichmentRaw.createMany({ data: rawDataEntries });
+    }
+
+    // Format all source data for Claude analysis
+    const researchDocument = formatForClaudeAnalysis(multiSourceData);
+
+    const enrichPrompt = `You are a B2B sales research analyst. Analyze ALL the following research data — including web search results, scraped company website content, career page data, and social media activity — to create a comprehensive enrichment profile.
+
+Contact: ${lead.firstName} ${lead.lastName}
+Title: ${lead.title || "Unknown"}
+Company: ${lead.companyName}
+Domain: ${lead.companyDomain || "Unknown"}
+Industry: ${lead.industry || "Unknown"}
+
+RESEARCH DATA:
+${researchDocument}
+
+Provide a JSON response with these fields:
+- companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
+- contactBrief: A 2-3 sentence overview of the contact's role, background, and social activity/interests
+- competitiveIntel: Key competitive insights (reference specific tools/products from their website and tech stack)
+- recommendedAngle: Best approach angle for outreach (leverage their social posts and interests for personalization)
+- triggerEvents: Array of {title, type, date} — recent trigger events (funding, hires, launches, job postings from career page)
+- techStack: Array of known technologies used (from website, job postings, and search results)
+- recentNews: Array of {title, date, url} — recent news items
+- jobPostings: Array of {title, department} — relevant job postings (from career page scraping)
+- socialHighlights: Array of strings — key social media activity highlights relevant to sales outreach
+
+Return ONLY valid JSON, no markdown.`;
+
+    const { text: responseText } = await callClaudeApi(
+      anthropicApiKey,
+      claudeModel,
+      "You are a B2B sales research analyst with expertise in multi-source data synthesis.",
+      enrichPrompt
+    );
+
+    let enrichment: Record<string, unknown>;
+    try {
+      enrichment = JSON.parse(responseText);
+    } catch {
+      // Try extracting JSON from markdown code block
+      const jsonMatch = responseText.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (jsonMatch) {
+        enrichment = JSON.parse(jsonMatch[1].trim());
+      } else {
+        enrichment = { raw: responseText };
+      }
+    }
+
+    if (!hasMeaningfulEnrichmentContent(enrichment)) {
+      throw new Error(
+        "Enrichment returned non-informative content. Lead was not marked as enriched."
+      );
+    }
+
+    const companyBrief = sanitizeEnrichmentText(enrichment.companyBrief);
+    const contactBrief = sanitizeEnrichmentText(enrichment.contactBrief);
+    const competitiveIntel = sanitizeEnrichmentText(enrichment.competitiveIntel);
+    const recommendedAngle = sanitizeEnrichmentText(enrichment.recommendedAngle);
+    const triggerEvents = sanitizeStructuredArray(enrichment.triggerEvents);
+    const techStack = sanitizeStructuredArray(enrichment.techStack);
+    const recentNews = sanitizeStructuredArray(enrichment.recentNews);
+    const jobPostings = sanitizeStructuredArray(enrichment.jobPostings);
+    const socialHighlights = sanitizeStructuredArray(enrichment.socialHighlights);
+
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: {
+        companyBrief,
+        contactBrief,
+        competitiveIntel,
+        recommendedAngle,
+        triggerEvents: triggerEvents.length > 0 ? JSON.stringify(triggerEvents) : null,
+        techStack: techStack.length > 0 ? JSON.stringify(techStack) : null,
+        recentNews: recentNews.length > 0 ? JSON.stringify(recentNews) : null,
+        jobPostings: jobPostings.length > 0 ? JSON.stringify(jobPostings) : null,
+        socialActivity: socialHighlights.length > 0
+          ? JSON.stringify(socialHighlights)
+          : (multiSourceData.socialData.posts.length > 0
+            ? JSON.stringify(multiSourceData.socialData)
+            : null),
+        websiteContent: multiSourceData.websiteData.pages.length > 0
+          ? JSON.stringify({
+              pagesScraped: multiSourceData.websiteData.pages.map(p => p.url),
+              hasCareerPage: !!multiSourceData.websiteData.careerPage,
+            })
+          : null,
+        enrichedAt: new Date(),
+        enrichmentVersion: { increment: 1 },
+        status: "ENRICHED",
+      },
+    });
+
+    // Track enrichment sources in activity
+    const sources: string[] = ["Serper"];
+    if (multiSourceData.websiteData.pages.length > 0) sources.push("Web Scraping");
+    if (multiSourceData.socialData.posts.length > 0) sources.push("Social Intel");
+    if (multiSourceData.apifyData.items.length > 0) sources.push("Apify Actor");
+
+    await prisma.activity.create({
+      data: {
+        leadId,
+        userId,
+        type: "LEAD_ENRICHED",
+        title: "Lead enriched",
+        description: `Enrichment completed for ${lead.firstName} ${lead.lastName} via ${sources.join(" + ")}`,
+        metadata: JSON.stringify({
+          batch: true,
+          sources,
+          socialPostsFound: multiSourceData.socialData.posts.length,
+          pagesScraped: multiSourceData.websiteData.pages.length,
+        }),
+      },
+    });
+  } catch (error) {
+    await prisma.lead
+      .update({ where: { id: leadId }, data: { status: "QUALIFIED" } })
+      .catch(() => {});
+    throw error;
+  }
+}
+
+// ============================================================
+// Job Progress Tracking
+// ============================================================
+
+async function updateJobProgress(
+  jobId: string,
+  progress: DiscoveryProgress
+): Promise<void> {
+  const isComplete = progress.phase === "COMPLETE";
+  const isFailed = progress.phase === "FAILED";
+
+  await prisma.backgroundJob.update({
+    where: { id: jobId },
+    data: {
+      status: isComplete ? "COMPLETED" : isFailed ? "FAILED" : "RUNNING",
+      result: JSON.stringify(progress),
+      ...(isComplete || isFailed ? { completedAt: new Date() } : {}),
+      ...(isFailed && progress.errors.length > 0
+        ? { error: progress.errors[progress.errors.length - 1].message }
+        : {}),
+    },
+  });
+}
+
+// ============================================================
+// Main Pipeline Orchestrator
+// ============================================================
+
+export async function runDiscoveryPipeline(
+  options: DiscoveryOptions
+): Promise<DiscoveryResult> {
+  const startTime = Date.now();
+  const {
+    userId,
+    jobId,
+    icpId,
+    maxLeads,
+    enrichmentFeatures,
+    apifyDiscoveryEnabled,
+    apifyDiscoveryActorId,
+  } = options;
+  const errors: DiscoveryProgress["errors"] = [];
+
+  const progress: DiscoveryProgress = {
+    phase: "SEARCHING",
+    searched: 0,
+    deduplicated: 0,
+    created: 0,
+    scored: 0,
+    qualified: 0,
+    enriched: 0,
+    errors: [],
+    logs: [],
+  };
+
+  try {
+    addLog(progress, "Pipeline started");
+    await updateJobProgress(jobId, progress);
+
+    // ---- Load ICP ----
+    const icp = icpId
+      ? await prisma.icpDefinition.findUnique({ where: { id: icpId } })
+      : await prisma.icpDefinition.findFirst({ where: { isActive: true } });
+
+    if (!icp) throw new Error("No active ICP definition found");
+    addLog(progress, `Loaded ICP: "${icp.name}" (threshold: ${icp.scoreThreshold})`);
+
+    // ---- Create Batch ----
+    const batch = await prisma.batch.create({
+      data: {
+        name: `${icp.name} — ${new Date().toLocaleString("en-US", {
+          month: "short", day: "numeric", year: "numeric",
+          hour: "numeric", minute: "2-digit", hour12: true,
+        })}`,
+        type: "DISCOVERY",
+        icpId: icp.id,
+        icpName: icp.name,
+        source: "APOLLO_SEARCH",
+        jobId,
+        createdById: userId,
+      },
+    });
+    addLog(progress, `Created batch: "${batch.name}"`);
+
+    // ---- Load API keys from SystemSettings ----
+    const anthropicApiKey = await getSystemSetting("anthropicApiKey");
+    if (!anthropicApiKey) throw new Error("Anthropic API key not configured in Settings");
+    const resolvedAnthropicApiKey = anthropicApiKey;
+    addLog(progress, "Loaded Anthropic API key");
+
+    const serperApiKey = await getSystemSetting("serperApiKey");
+    if (!serperApiKey) throw new Error("Serper API key not configured in Settings");
+    const resolvedSerperApiKey = serperApiKey;
+    addLog(progress, "Loaded Serper API key");
+
+    const claudeModel =
+      (await getSystemSetting("claudeModel")) || "claude-sonnet-4-20250514";
+    addLog(progress, `Using Claude model: ${claudeModel}`);
+
+    const effectiveEnrichmentFeatures: Partial<EnrichmentFeatures> = {
+      webScraping:
+        enrichmentFeatures?.webScraping ??
+        parseBooleanSetting(await getSystemSetting("enrichmentWebScraping"), false),
+      socialIntel:
+        enrichmentFeatures?.socialIntel ??
+        parseBooleanSetting(await getSystemSetting("enrichmentSocialIntel"), false),
+      apifyIntel:
+        enrichmentFeatures?.apifyIntel ??
+        parseBooleanSetting(await getSystemSetting("apifyEnrichmentEnabled"), false),
+      apifyActorId:
+        enrichmentFeatures?.apifyActorId ||
+        (await getSystemSetting("apifyEnrichmentActorId")) ||
+        undefined,
+    };
+
+    if (effectiveEnrichmentFeatures.apifyIntel && !effectiveEnrichmentFeatures.apifyActorId) {
+      addLog(progress, "Apify enrichment source enabled but no actor ID configured — disabling Apify enrichment", "warn");
+      effectiveEnrichmentFeatures.apifyIntel = false;
+    }
+
+    const useApifyDiscovery =
+      apifyDiscoveryEnabled ??
+      parseBooleanSetting(await getSystemSetting("apifyDiscoveryEnabled"), false);
+    const configuredApifyDiscoveryActorRaw =
+      apifyDiscoveryActorId ||
+      (await getSystemSetting("apifyDiscoveryActorId"));
+    const configuredApifyDiscoveryActorIds = parseApifyAgentIds(
+      configuredApifyDiscoveryActorRaw
+    );
+
+    if (useApifyDiscovery) {
+      if (configuredApifyDiscoveryActorIds.length > 0) {
+        addLog(
+          progress,
+          `Apify discovery source enabled (${configuredApifyDiscoveryActorIds.length} actor${configuredApifyDiscoveryActorIds.length === 1 ? "" : "s"}: ${configuredApifyDiscoveryActorIds.join(", ")})`
+        );
+      } else {
+        addLog(progress, "Apify discovery source enabled (no actor IDs configured)", "warn");
+      }
+    }
+    if (effectiveEnrichmentFeatures.apifyIntel) {
+      addLog(
+        progress,
+        `Apify enrichment source enabled${effectiveEnrichmentFeatures.apifyActorId ? ` (${effectiveEnrichmentFeatures.apifyActorId})` : ""}`
+      );
+    }
+
+    // ---- Determine max leads ----
+    const limitSetting =
+      (await getSystemSetting("dailyDiscoveryLimit")) ||
+      (await getSystemSetting("daily_discovery_limit"));
+    const parsedLimit = parseInt(limitSetting || "100", 10);
+    const dailyLimit = maxLeads || (Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100);
+    addLog(progress, `Discovery limit: ${dailyLimit} leads`);
+    await updateJobProgress(jobId, progress);
+
+    // ---- Map ICP → Apollo params ----
+    const apolloParams = mapIcpToApolloParams(icp as IcpRecord);
+    addLog(progress, "Mapped ICP to Apollo search parameters");
+
+    // ---- Search Apollo — paginate until we find enough NEW leads ----
+    // Optimizations:
+    // 1. Pre-check Apollo IDs against DB BEFORE calling enrichPersonById (saves API credits)
+    // 2. Resume from last searched page per ICP (don't re-search same pages)
+    // 3. Allow up to 50 pages (5000 results) for large ICPs
+    // 4. Auto-reset after consecutive empty pages
+    const lastPageKey = `lastApolloPage_${icp.id}`;
+    const lastPageSetting = await getSystemSetting(lastPageKey);
+    const startPage = lastPageSetting ? Math.max(1, parseInt(lastPageSetting, 10)) : 1;
+
+    addLog(progress, `Searching Apollo for ${dailyLimit} NEW leads (starting page ${startPage}, will skip existing)...`);
+    await updateJobProgress(jobId, progress);
+
+    const newPeople: ApolloPerson[] = [];   // Only non-duplicate people
+    let totalSearched = 0;
+    let totalDuplicatesSkipped = 0;
+    let currentPage = startPage;
+    let consecutiveEmptyPages = 0;
+    const MAX_PAGES = 50; // Allow up to 50 pages (5000 results)
+    const MAX_CONSECUTIVE_EMPTY = 5; // Reset to page 1 after 5 consecutive pages of all duplicates
+
+    while (newPeople.length < dailyLimit && currentPage <= MAX_PAGES) {
+      // Search this page
+      apolloParams.page = currentPage;
+      apolloParams.per_page = 100; // Always fetch full pages for efficiency
+
+      let pageResults: ApolloSearchResult[];
+      let totalAvailable = 0;
+      try {
+        const response = await searchPeople(apolloParams);
+        pageResults = response.people;
+        totalAvailable = response.total_entries || 0;
+        totalSearched += pageResults.length;
+        progress.searched = totalSearched;
+        addLog(progress, `Page ${currentPage}: ${pageResults.length} results (${totalSearched} total searched, ${totalAvailable} available in Apollo)`);
+        await updateJobProgress(jobId, progress);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Apollo search failed";
+        if (totalSearched > 0) {
+          addLog(progress, `Page ${currentPage} failed: ${message}`, "warn");
+          errors.push({ phase: "SEARCHING", message });
+          break;
+        }
+        throw err;
+      }
+
+      if (pageResults.length === 0) {
+        addLog(progress, "No more results from Apollo", "info");
+        break;
+      }
+
+      // ---- PRE-CHECK: Filter out known Apollo IDs BEFORE enriching (saves API credits) ----
+      const searchResultIds = pageResults.map((r) => r.id).filter(Boolean);
+      const existingByApolloId = await prisma.lead.findMany({
+        where: { apolloPersonId: { in: searchResultIds } },
+        select: { apolloPersonId: true },
+      });
+      const knownApolloIds = new Set(existingByApolloId.map((l) => l.apolloPersonId));
+      const unknownResults = pageResults.filter((r) => !knownApolloIds.has(r.id));
+      const preFilterSkipped = pageResults.length - unknownResults.length;
+
+      if (preFilterSkipped > 0) {
+        addLog(progress, `Page ${currentPage}: pre-filtered ${preFilterSkipped} known Apollo IDs (skipping enrichment API calls)`, "info");
+      }
+
+      // Only enrich UNKNOWN people — saves Apollo API credits
+      const pagePeople: ApolloPerson[] = [];
+      for (let i = 0; i < unknownResults.length; i++) {
+        const result = unknownResults[i];
+        try {
+          const enriched = await enrichPersonById(result.id);
+          if (enriched.person) {
+            pagePeople.push(enriched.person);
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Person enrichment failed";
+          errors.push({ phase: "SEARCHING", message: `Enrich ${result.id}: ${message}` });
+        }
+      }
+
+      // Final dedup check (catches email-based duplicates too)
+      const pageNew = await deduplicateResults(pagePeople);
+      const pageDuplicates = preFilterSkipped + (pagePeople.length - pageNew.length);
+      totalDuplicatesSkipped += pageDuplicates;
+
+      if (pageNew.length > 0) {
+        consecutiveEmptyPages = 0;
+        // Only take as many as we need to reach dailyLimit
+        const needed = dailyLimit - newPeople.length;
+        newPeople.push(...pageNew.slice(0, needed));
+        addLog(progress, `Page ${currentPage}: ${pageNew.length} new leads, ${pageDuplicates} duplicates skipped (${newPeople.length}/${dailyLimit} target)`, "success");
+      } else {
+        consecutiveEmptyPages++;
+        addLog(progress, `Page ${currentPage}: all ${pageResults.length} were duplicates — paging forward... (${consecutiveEmptyPages}/${MAX_CONSECUTIVE_EMPTY} empty pages)`, "warn");
+
+        // If we've hit too many consecutive empty pages, Apollo pool is exhausted for this ICP
+        if (consecutiveEmptyPages >= MAX_CONSECUTIVE_EMPTY) {
+          addLog(progress, `${MAX_CONSECUTIVE_EMPTY} consecutive pages of all duplicates — Apollo pool exhausted for this ICP. Try adjusting ICP criteria.`, "warn");
+          // Reset page tracking so next run starts fresh
+          await prisma.systemSetting.upsert({
+            where: { key: lastPageKey },
+            create: { key: lastPageKey, value: "1" },
+            update: { value: "1" },
+          });
+          break;
+        }
+      }
+
+      await updateJobProgress(jobId, progress);
+
+      // Stop if we've exhausted Apollo's results
+      if (totalSearched >= totalAvailable) {
+        addLog(progress, `Reached end of Apollo results (${totalAvailable} total available)`, "info");
+        break;
+      }
+
+      currentPage++;
+    }
+
+    // Save last searched page so next discovery run continues from here
+    await prisma.systemSetting.upsert({
+      where: { key: lastPageKey },
+      create: { key: lastPageKey, value: String(currentPage) },
+      update: { value: String(currentPage) },
+    });
+
+    if (currentPage > MAX_PAGES && newPeople.length < dailyLimit) {
+      addLog(progress, `Hit max page limit (${MAX_PAGES} pages). Found ${newPeople.length} new leads.`, "warn");
+    }
+
+    progress.searched = totalSearched;
+    progress.deduplicated = totalDuplicatesSkipped;
+    addLog(progress, `Apollo search complete: ${totalSearched} searched, ${totalDuplicatesSkipped} duplicates skipped, ${newPeople.length} new leads found`, "success");
+    await updateJobProgress(jobId, progress);
+
+    // ---- Create leads (Apollo) ----
+    const leadIds: string[] = [];
+    if (newPeople.length > 0) {
+      addLog(progress, `Creating ${newPeople.length} Apollo lead records...`);
+      const apolloLeadIds = await createLeads(newPeople, userId, batch.id);
+      leadIds.push(...apolloLeadIds);
+      addLog(progress, `Created ${apolloLeadIds.length} Apollo leads`, "success");
+    } else {
+      addLog(progress, "No net-new Apollo leads found (duplicates exhausted)", "warn");
+    }
+
+    // ---- Optional: Apify actor as additional discovery source ----
+    if (useApifyDiscovery) {
+      if (configuredApifyDiscoveryActorIds.length === 0) {
+        addLog(progress, "Apify discovery source enabled but no actor IDs configured — skipping", "warn");
+      } else if (leadIds.length >= dailyLimit) {
+        addLog(progress, "Apollo already reached discovery limit — skipping Apify discovery source");
+      } else {
+        for (let actorIndex = 0; actorIndex < configuredApifyDiscoveryActorIds.length; actorIndex++) {
+          if (leadIds.length >= dailyLimit) break;
+          const actorRef = configuredApifyDiscoveryActorIds[actorIndex];
+          const { agentType, agentId } = parseApifyAgentReference(actorRef);
+          const remaining = dailyLimit - leadIds.length;
+
+          if (!agentId) {
+            addLog(progress, `Skipping invalid Apify source reference: "${actorRef}"`, "warn");
+            continue;
+          }
+
+          const agentLabel = agentType === "TASK" ? "task" : "actor";
+
+          addLog(
+            progress,
+            `Running Apify discovery ${agentLabel} ${actorIndex + 1}/${configuredApifyDiscoveryActorIds.length} (${actorRef}) for up to ${remaining} additional leads...`
+          );
+          await updateJobProgress(jobId, progress);
+
+          try {
+            const apifyResult = await runApifyAgent({
+              agentType,
+              agentId,
+              input: {
+                icpName: icp.name,
+                icpDescription: icp.richDescription,
+                targetTitles: safeParseArray(icp.targetTitles),
+                targetSeniority: safeParseArray(icp.targetSeniority),
+                targetIndustries: safeParseArray(icp.targetIndustries),
+                targetLocations: icp.targetLocations ? safeParseArray(icp.targetLocations) : [],
+                companySizeMin: icp.companySizeMin,
+                companySizeMax: icp.companySizeMax,
+                maxLeads: remaining,
+              },
+              waitForFinishSecs: 60,
+              fetchDatasetItems: true,
+              datasetItemsLimit: Math.min(remaining * 4, 2000),
+              cleanDatasetItems: true,
+            });
+
+            progress.searched += apifyResult.datasetItems.length;
+            addLog(
+              progress,
+              `Apify ${agentLabel} ${actorRef} run ${apifyResult.run.id} returned ${apifyResult.datasetItems.length} dataset items (status: ${apifyResult.run.status})`
+            );
+
+            const ingested = await createLeadsFromApifyDatasetItems(
+              apifyResult.datasetItems,
+              userId,
+              {
+                batchId: batch.id,
+                maxToCreate: remaining,
+                source: "APIFY_ACTOR",
+              }
+            );
+
+            leadIds.push(...ingested.leadIds);
+            addLog(
+              progress,
+              `Apify ${agentLabel} ${actorRef}: ${ingested.leadIds.length} leads created (${ingested.parsed} parsed, ${ingested.duplicates} duplicates, ${ingested.skipped} skipped)`,
+              ingested.leadIds.length > 0 ? "success" : "warn"
+            );
+          } catch (err) {
+            const message = err instanceof Error ? err.message : "Apify discovery source failed";
+            errors.push({ phase: "SEARCHING", message: `Apify discovery (${actorRef}): ${message}` });
+            addLog(progress, `Apify discovery source ${actorRef} failed: ${message}`, "warn");
+          }
+        }
+      }
+    }
+
+    progress.created = leadIds.length;
+
+    if (leadIds.length === 0) {
+      addLog(progress, "No new leads created from Apollo or Apify sources.", "warn");
+      progress.phase = "COMPLETE";
+      await updateJobProgress(jobId, progress);
+      return {
+        jobId,
+        totalSearched: progress.searched,
+        totalCreated: 0,
+        totalScored: 0,
+        totalQualified: 0,
+        totalDisqualified: 0,
+        totalEnriched: 0,
+        errors,
+        durationMs: Date.now() - startTime,
+      };
+    }
+
+    // Update batch lead count
+    await prisma.batch.update({
+      where: { id: batch.id },
+      data: { totalLeads: leadIds.length },
+    });
+    await updateJobProgress(jobId, progress);
+
+    // Log batch discovery activity
+    await prisma.activity.create({
+      data: {
+        userId,
+        type: "LEAD_DISCOVERED",
+        title: `Discovery: ${leadIds.length} new leads`,
+        description: `Searched ${progress.searched} profiles, skipped ${progress.deduplicated} Apollo duplicates. ICP: ${icp.name}`,
+        metadata: JSON.stringify({
+          icpId: icp.id,
+          icpName: icp.name,
+          searched: progress.searched,
+          duplicatesSkipped: progress.deduplicated,
+          created: leadIds.length,
+          jobId,
+        }),
+      },
+    });
+
+    // ---- Score leads concurrently (10 at a time) ----
+    progress.phase = "SCORING";
+    addLog(progress, `Scoring ${leadIds.length} leads against ICP "${icp.name}" (10 concurrent)...`);
+    await updateJobProgress(jobId, progress);
+
+    // Pre-load lead info for scoring logs
+    const leadsForScoring = await prisma.lead.findMany({
+      where: { id: { in: leadIds } },
+      select: { id: true, firstName: true, lastName: true, companyName: true },
+    });
+    const scoringLeadMap = new Map(leadsForScoring.map((l) => [l.id, l]));
+
+    const SCORING_CONCURRENCY = 10;
+    let scoringIndex = 0;
+
+    const scoreWorker = async () => {
+      while (scoringIndex < leadIds.length) {
+        const i = scoringIndex++;
+        const leadId = leadIds[i];
+        try {
+          const leadInfo = scoringLeadMap.get(leadId);
+          const leadName = leadInfo ? `${leadInfo.firstName} ${leadInfo.lastName}` : "Unknown";
+          const companyName = leadInfo?.companyName || "Unknown";
+
+          const qualified = await scoreLead(
+            leadId,
+            icp as IcpRecord,
+            userId,
+            resolvedAnthropicApiKey,
+            claudeModel
+          );
+          progress.scored++;
+          if (qualified) progress.qualified++;
+
+          // Fetch score for log
+          const scored = await prisma.lead.findUnique({
+            where: { id: leadId },
+            select: { icpScore: true },
+          });
+          const scoreVal = scored?.icpScore != null ? Math.round(scored.icpScore) : "?";
+
+          addLog(
+            progress,
+            `Scored ${progress.scored}/${leadIds.length}: ${leadName} (${companyName}) — ${scoreVal}/100 ${qualified ? "QUALIFIED" : "DISQUALIFIED"}`,
+            qualified ? "success" : "warn"
+          );
+          await updateJobProgress(jobId, progress);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Scoring failed";
+          errors.push({ leadId, phase: "SCORING", message });
+          progress.scored++;
+          progress.errors = errors;
+          addLog(progress, `Error scoring lead ${i + 1}/${leadIds.length}: ${message}`, "error");
+          await updateJobProgress(jobId, progress);
+        }
+      }
+    };
+
+    // Launch concurrent scoring workers
+    const scoringWorkers = Array.from(
+      { length: Math.min(SCORING_CONCURRENCY, leadIds.length) },
+      () => scoreWorker()
+    );
+    await Promise.all(scoringWorkers);
+
+    // ---- Enrich qualified leads ----
+    progress.phase = "ENRICHING";
+    await updateJobProgress(jobId, progress);
+
+    const qualifiedLeads = await prisma.lead.findMany({
+      where: { id: { in: leadIds }, status: "QUALIFIED" },
+      select: { id: true, firstName: true, lastName: true, companyName: true },
+    });
+
+    const ENRICH_CONCURRENCY = parseConcurrency(
+      process.env.DISCOVERY_ENRICH_CONCURRENCY,
+      6
+    );
+    addLog(progress, `Enriching ${qualifiedLeads.length} qualified leads with Serper + Claude (${ENRICH_CONCURRENCY} concurrent)...`);
+    await updateJobProgress(jobId, progress);
+
+    let enrichIndex = 0;
+    const enrichWorker = async () => {
+      while (enrichIndex < qualifiedLeads.length) {
+        const i = enrichIndex++;
+        const ql = qualifiedLeads[i];
+        const leadName = `${ql.firstName} ${ql.lastName}`;
+        const companyName = ql.companyName || "Unknown";
+
+        try {
+          addLog(progress, `Enriching ${i + 1}/${qualifiedLeads.length}: ${leadName} (${companyName})...`);
+          await updateJobProgress(jobId, progress);
+
+          await enrichSingleLead(
+            ql.id,
+            userId,
+            resolvedSerperApiKey,
+            resolvedAnthropicApiKey,
+            claudeModel,
+            effectiveEnrichmentFeatures
+          );
+          progress.enriched++;
+          addLog(progress, `Enriched ${progress.enriched}/${qualifiedLeads.length}: ${leadName} (${companyName}) complete`, "success");
+          await updateJobProgress(jobId, progress);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Enrichment failed";
+          errors.push({ leadId: ql.id, phase: "ENRICHING", message });
+          progress.errors = errors;
+          addLog(progress, `Error enriching ${leadName} (${companyName}): ${message}`, "error");
+          await updateJobProgress(jobId, progress);
+        }
+      }
+    };
+
+    const enrichWorkers = Array.from(
+      { length: Math.min(ENRICH_CONCURRENCY, qualifiedLeads.length) },
+      () => enrichWorker()
+    );
+    await Promise.all(enrichWorkers);
+
+    // ---- Complete ----
+    const duration = Math.round((Date.now() - startTime) / 1000);
+    progress.phase = "COMPLETE";
+    progress.errors = errors;
+    addLog(progress, `Pipeline complete in ${duration}s: ${progress.searched} searched, ${progress.created} created, ${progress.qualified} qualified, ${progress.enriched} enriched`, "success");
+    await updateJobProgress(jobId, progress);
+
+    return {
+      jobId,
+      totalSearched: progress.searched,
+      totalCreated: progress.created,
+      totalScored: progress.scored,
+      totalQualified: progress.qualified,
+      totalDisqualified: progress.scored - progress.qualified,
+      totalEnriched: progress.enriched,
+      errors,
+      durationMs: Date.now() - startTime,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Pipeline failed";
+    progress.phase = "FAILED";
+    progress.errors = [
+      ...errors,
+      { phase: "PIPELINE", message },
+    ];
+    addLog(progress, `Pipeline failed: ${message}`, "error");
+    await updateJobProgress(jobId, progress);
+    throw error;
+  }
+}

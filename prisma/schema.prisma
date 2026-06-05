@@ -1,0 +1,431 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================
+// AUTH & TEAM MANAGEMENT
+// ============================================================
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String
+  passwordHash   String
+  role           String    @default("MEMBER") // ADMIN | MEMBER
+  status         String    @default("ACTIVE") // ACTIVE | INVITED | DISABLED
+  avatarUrl      String?
+  lastLoginAt    DateTime?
+  inviteToken    String?   @unique
+  inviteExpires  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  assignedLeads  Lead[]     @relation("AssignedTo")
+  createdLeads   Lead[]     @relation("CreatedBy")
+  createdBatches Batch[]    @relation("BatchCreator")
+  sequences      Sequence[]
+  activities     Activity[]
+  invitedById    String?
+  invitedBy      User?      @relation("Invitations", fields: [invitedById], references: [id])
+  invitations    User[]     @relation("Invitations")
+
+  @@map("users")
+}
+
+// ============================================================
+// LEADS & ENRICHMENT
+// ============================================================
+
+model Lead {
+  id                  String   @id @default(cuid())
+
+  // Contact Info
+  firstName           String
+  lastName            String
+  email               String?
+  emailVerified       Boolean  @default(false)
+  phone               String?
+  linkedinUrl         String?
+  title               String?
+  seniority           String?
+
+  // Company Info
+  companyName         String
+  companyDomain       String?
+  companyLinkedinUrl  String?
+  companySize         String?
+  industry            String?
+  companyLocation     String?
+  companyDescription  String?
+
+  // Apollo Data
+  apolloPersonId      String?  @unique
+  apolloOrgId         String?
+
+  // Scoring
+  icpScore            Float?
+  icpScoreReasoning   String?
+  painSignals         String?  // JSON string
+  timingScore         String?  // "hot", "warm", "nurture"
+  timingReasoning     String?
+
+  // Enrichment
+  companyBrief        String?
+  contactBrief        String?
+  competitiveIntel    String?
+  recommendedAngle    String?
+  triggerEvents       String?  // JSON string
+  techStack           String?  // JSON string
+  recentNews          String?  // JSON string
+  jobPostings         String?  // JSON string
+  socialActivity      String?  // JSON string — LinkedIn posts, Twitter activity
+  websiteContent      String?  // JSON string — Scraped website insights
+  enrichedAt          DateTime?
+  enrichmentVersion   Int      @default(0)
+
+  // Status & Workflow
+  status              String   @default("DISCOVERED") // DISCOVERED | SCORING | QUALIFIED | DISQUALIFIED | ENRICHING | ENRICHED | SEQUENCED | DEPLOYED | REPLIED | MEETING_BOOKED | NURTURE | REJECTED | ARCHIVED
+  source              String   @default("APOLLO_SEARCH") // APOLLO_SEARCH | APOLLO_TRIGGER | MANUAL_IMPORT | CLOSE_IMPORT
+
+  // Close CRM Integration
+  closeLeadId         String?  @unique
+  closeSyncedAt       DateTime?
+  closeTags           String?   // JSON array of tag strings
+  closeStatusId       String?   // Close lead status ID
+
+  // Instantly Integration
+  instantlyLeadId     String?
+  instantlyCampaignId String?
+
+  // Assignment
+  assignedToId        String?
+  assignedTo          User?    @relation("AssignedTo", fields: [assignedToId], references: [id])
+  createdById         String?
+  createdBy           User?    @relation("CreatedBy", fields: [createdById], references: [id])
+
+  // Batch Organization
+  batchId             String?
+  batch               Batch?   @relation(fields: [batchId], references: [id])
+
+  // Timestamps
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  scoredAt            DateTime?
+
+  // Relations
+  enrichmentData      EnrichmentRaw[]
+  sequences           Sequence[]
+  activities          Activity[]
+
+  @@index([status])
+  @@index([icpScore])
+  @@index([assignedToId])
+  @@index([companyDomain])
+  @@index([source])
+  @@index([batchId])
+  @@map("leads")
+}
+
+model EnrichmentRaw {
+  id          String   @id @default(cuid())
+  leadId      String
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  source      String
+  query       String
+  rawData     String   // JSON string
+  createdAt   DateTime @default(now())
+
+  @@index([leadId])
+  @@map("enrichment_raw")
+}
+
+// ============================================================
+// OUTREACH SEQUENCES
+// ============================================================
+
+model Sequence {
+  id                  String   @id @default(cuid())
+  leadId              String
+  lead                Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  userId              String
+  user                User     @relation(fields: [userId], references: [id])
+
+  status              String   @default("DRAFT") // DRAFT | APPROVED | DEPLOYED | PAUSED | COMPLETED | CANCELLED
+  messagingFramework  String?
+
+  // Instantly Integration
+  instantlyCampaignId String?
+
+  // Performance
+  totalSteps          Int      @default(0)
+  currentStep         Int      @default(0)
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  deployedAt          DateTime?
+  scheduledFor        DateTime?
+
+  // Relations
+  steps               SequenceStep[]
+
+  @@index([leadId])
+  @@index([userId])
+  @@index([status])
+  @@map("sequences")
+}
+
+model SequenceStep {
+  id            String    @id @default(cuid())
+  sequenceId    String
+  sequence      Sequence  @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+
+  stepNumber    Int
+  channel       String    // "email", "linkedin", "phone"
+  subject       String?
+  body          String
+  delayDays     Int       @default(0)
+
+  // Performance Tracking
+  sentAt        DateTime?
+  openedAt      DateTime?
+  clickedAt     DateTime?
+  repliedAt     DateTime?
+  bouncedAt     DateTime?
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([sequenceId, stepNumber])
+  @@map("sequence_steps")
+}
+
+// ============================================================
+// MESSAGING FRAMEWORKS
+// ============================================================
+
+model MessagingFramework {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  category        String   // "cold_outreach", "follow_up", "breakup", "nurture", "linkedin"
+
+  templateStructure String  // JSON string
+  exampleOutput     String?
+
+  timesUsed       Int      @default(0)
+  avgReplyRate    Float?
+  avgOpenRate     Float?
+
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("messaging_frameworks")
+}
+
+// ============================================================
+// ICP CONFIGURATION
+// ============================================================
+
+model IcpDefinition {
+  id              String   @id @default(cuid())
+  name            String
+  isActive        Boolean  @default(true)
+
+  targetTitles    String   // JSON string
+  targetSeniority String   // JSON string
+  companySizeMin  Int?
+  companySizeMax  Int?
+  targetIndustries String  // JSON string
+  targetLocations  String? // JSON string
+
+  richDescription String
+  painPoints      String
+  buyingTriggers  String
+  disqualifiers   String
+
+  apolloSearchParams String? // JSON string
+
+  scoreThreshold  Float    @default(70)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("icp_definitions")
+}
+
+// ============================================================
+// TRIGGER EVENTS
+// ============================================================
+
+model TriggerConfig {
+  id            String         @id @default(cuid())
+  name          String
+  type          String         // FUNDING_ROUND | EXECUTIVE_HIRE | JOB_POSTING | etc.
+  isActive      Boolean        @default(true)
+
+  searchQueries String         // JSON array
+  keywords      String         // JSON array
+  cronSchedule  String         @default("0 6 * * *")
+
+  scoreBoost    Float          @default(10)
+  priority      String         @default("warm")
+
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  events        TriggerEvent[]
+
+  @@map("trigger_configs")
+}
+
+model TriggerEvent {
+  id            String        @id @default(cuid())
+  configId      String
+  config        TriggerConfig @relation(fields: [configId], references: [id])
+
+  companyName   String
+  companyDomain String?
+  eventType     String
+  eventTitle    String
+  eventSummary  String
+  eventDate     DateTime?
+  sourceUrl     String?
+  rawData       String?       // JSON string
+
+  processed     Boolean       @default(false)
+  leadId        String?
+
+  createdAt     DateTime      @default(now())
+
+  @@index([companyDomain])
+  @@index([processed])
+  @@map("trigger_events")
+}
+
+// ============================================================
+// ACTIVITY LOG
+// ============================================================
+
+model Activity {
+  id          String   @id @default(cuid())
+  leadId      String?
+  lead        Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+
+  type        String   // LEAD_DISCOVERED | LEAD_SCORED | etc.
+  title       String
+  description String?
+  metadata    String?  // JSON string
+
+  createdAt   DateTime @default(now())
+
+  @@index([leadId])
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+  @@map("activities")
+}
+
+// ============================================================
+// ANALYTICS & OPTIMIZATION
+// ============================================================
+
+model DailyMetrics {
+  id                  String   @id @default(cuid())
+  date                DateTime @unique
+
+  leadsDiscovered     Int      @default(0)
+  leadsQualified      Int      @default(0)
+  leadsEnriched       Int      @default(0)
+  sequencesCreated    Int      @default(0)
+  sequencesDeployed   Int      @default(0)
+  emailsSent          Int      @default(0)
+  emailsOpened        Int      @default(0)
+  emailsReplied       Int      @default(0)
+  emailsBounced       Int      @default(0)
+  meetingsBooked      Int      @default(0)
+
+  avgIcpScore         Float?
+  avgReplyRate        Float?
+
+  apolloCreditsUsed   Int      @default(0)
+  claudeTokensUsed    Int      @default(0)
+  searchQueriesUsed   Int      @default(0)
+  apifyActorRuns      Int      @default(0)
+  apifyComputeUnits   Float    @default(0)
+  apifyCostCents      Int      @default(0)
+  claudeInputTokens   Int      @default(0)
+  claudeOutputTokens  Int      @default(0)
+  estimatedCostCents  Int      @default(0)
+
+  createdAt           DateTime @default(now())
+
+  @@map("daily_metrics")
+}
+
+// ============================================================
+// JOB TRACKING
+// ============================================================
+
+model BackgroundJob {
+  id          String    @id @default(cuid())
+  type        String
+  status      String    @default("QUEUED") // QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED
+  payload     String?   // JSON string
+  result      String?   // JSON string
+  error       String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status])
+  @@index([type])
+  @@map("background_jobs")
+}
+
+// ============================================================
+// BATCH ORGANIZATION
+// ============================================================
+
+model Batch {
+  id          String   @id @default(cuid())
+  name        String
+  type        String   // DISCOVERY | ENRICHMENT | COMPANY_EXPANSION
+  icpId       String?
+  icpName     String?
+  source      String?  // APOLLO_SEARCH | COMPANY_EXPANSION
+  jobId       String?  // Link to BackgroundJob
+  totalLeads  Int      @default(0)
+  metadata    String?  // JSON for extra context
+  createdById String?
+  createdBy   User?    @relation("BatchCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  leads       Lead[]
+
+  @@index([type])
+  @@index([createdAt])
+  @@map("batches")
+}
+
+// ============================================================
+// SYSTEM SETTINGS
+// ============================================================
+
+model SystemSetting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value String
+
+  @@map("system_settings")
+}

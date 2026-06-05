@@ -1,0 +1,276 @@
+import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import {
+  gatherMultiSourceData,
+  formatForClaudeAnalysis,
+} from "@/lib/services/enrichment-provider";
+import {
+  hasAnySourceData,
+  hasMeaningfulEnrichmentContent,
+  sanitizeEnrichmentText,
+  sanitizeStructuredArray,
+} from "@/lib/services/enrichment-quality";
+
+// Vercel serverless function timeout — single enrichment can take 30-60s
+export const maxDuration = 120;
+
+async function enrichWithClaude(
+  lead: Record<string, unknown>,
+  researchDocument: string
+): Promise<Record<string, unknown>> {
+  const anthropicApiKey =
+    process.env.ANTHROPIC_API_KEY ||
+    (
+      await prisma.systemSetting.findUnique({
+        where: { key: "anthropicApiKey" },
+        select: { value: true },
+      })
+    )?.value;
+
+  if (!anthropicApiKey) {
+    throw new Error("Anthropic API key not configured");
+  }
+
+  const modelSetting = await prisma.systemSetting.findUnique({
+    where: { key: "claudeModel" },
+  });
+  const model = modelSetting?.value || "claude-sonnet-4-20250514";
+
+  const prompt = `You are a B2B sales research analyst. Analyze ALL the following research data — including web search results, scraped company website content, career page data, and social media activity — to create a comprehensive enrichment profile.
+
+Contact: ${lead.firstName} ${lead.lastName}
+Title: ${lead.title || "Unknown"}
+Company: ${lead.companyName}
+Domain: ${lead.companyDomain || "Unknown"}
+Industry: ${lead.industry || "Unknown"}
+
+RESEARCH DATA:
+${researchDocument}
+
+Provide a JSON response with these fields:
+- companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
+- contactBrief: A 2-3 sentence overview of the contact's role, background, and social activity/interests
+- competitiveIntel: Key competitive insights (reference specific tools/products from their website and tech stack)
+- recommendedAngle: Best approach angle for outreach (leverage their social posts and interests for personalization)
+- triggerEvents: Array of {title, type, date} — recent trigger events (funding, hires, launches, job postings from career page)
+- techStack: Array of known technologies used (from website, job postings, and search results)
+- recentNews: Array of {title, date, url} — recent news items
+- jobPostings: Array of {title, department} — relevant job postings (from career page scraping)
+- socialHighlights: Array of strings — key social media activity highlights relevant to sales outreach
+
+Return ONLY valid JSON, no markdown.`;
+
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "x-api-key": anthropicApiKey,
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: 4096,
+      messages: [{ role: "user", content: prompt }],
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Claude API error: ${response.statusText}`);
+  }
+
+  const result = await response.json();
+  const content = result.content?.[0]?.text || "{}";
+
+  try {
+    return JSON.parse(content);
+  } catch {
+    // Try extracting JSON from markdown code block
+    const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (jsonMatch) {
+      return JSON.parse(jsonMatch[1].trim());
+    }
+    return { raw: content };
+  }
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  let previousStatus = "QUALIFIED";
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { id } = params;
+
+    const lead = await prisma.lead.findUnique({ where: { id } });
+    if (!lead) {
+      return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+    }
+    previousStatus = lead.status;
+
+    if (session.user.role === "MEMBER" && lead.assignedToId !== session.user.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    // Update status to ENRICHING
+    await prisma.lead.update({
+      where: { id },
+      data: { status: "ENRICHING" },
+    });
+
+    // Get Serper API key
+    const serperApiKey =
+      process.env.SERPER_API_KEY ||
+      (
+        await prisma.systemSetting.findUnique({
+          where: { key: "serperApiKey" },
+          select: { value: true },
+        })
+      )?.value;
+    if (!serperApiKey) {
+      throw new Error("Serper API key not configured");
+    }
+
+    // Gather data from all sources in parallel (search + scraping + social)
+    const multiSourceData = await gatherMultiSourceData(
+      {
+        firstName: lead.firstName,
+        lastName: lead.lastName,
+        companyName: lead.companyName,
+        companyDomain: lead.companyDomain,
+        linkedinUrl: lead.linkedinUrl,
+        title: lead.title,
+        industry: lead.industry,
+      },
+      serperApiKey
+    );
+
+    if (!hasAnySourceData(multiSourceData)) {
+      throw new Error(
+        "No enrichment source data was found for this lead (search/scraping/social returned empty)."
+      );
+    }
+
+    // Store raw enrichment data for audit trail
+    for (const result of multiSourceData.searchResults) {
+      const query = (result as Record<string, unknown>).query as string || "search";
+      await prisma.enrichmentRaw.create({
+        data: {
+          leadId: id,
+          source: "serper",
+          query,
+          rawData: JSON.stringify(result),
+        },
+      });
+    }
+
+    for (const page of multiSourceData.websiteData.pages) {
+      await prisma.enrichmentRaw.create({
+        data: {
+          leadId: id,
+          source: "scraper",
+          query: page.url,
+          rawData: JSON.stringify({ title: page.title, content: page.content.slice(0, 5000) }),
+        },
+      });
+    }
+
+    if (multiSourceData.socialData.posts.length > 0) {
+      await prisma.enrichmentRaw.create({
+        data: {
+          leadId: id,
+          source: "social",
+          query: `${lead.firstName} ${lead.lastName} social activity`,
+          rawData: JSON.stringify(multiSourceData.socialData),
+        },
+      });
+    }
+
+    // Format all source data and send to Claude
+    const researchDocument = formatForClaudeAnalysis(multiSourceData);
+    const enrichment = await enrichWithClaude(
+      lead as unknown as Record<string, unknown>,
+      researchDocument
+    );
+
+    if (!hasMeaningfulEnrichmentContent(enrichment)) {
+      throw new Error(
+        "Enrichment returned non-informative content. Lead was not marked as enriched."
+      );
+    }
+
+    const companyBrief = sanitizeEnrichmentText(enrichment.companyBrief);
+    const contactBrief = sanitizeEnrichmentText(enrichment.contactBrief);
+    const competitiveIntel = sanitizeEnrichmentText(enrichment.competitiveIntel);
+    const recommendedAngle = sanitizeEnrichmentText(enrichment.recommendedAngle);
+    const triggerEvents = sanitizeStructuredArray(enrichment.triggerEvents);
+    const techStack = sanitizeStructuredArray(enrichment.techStack);
+    const recentNews = sanitizeStructuredArray(enrichment.recentNews);
+    const jobPostings = sanitizeStructuredArray(enrichment.jobPostings);
+    const socialHighlights = sanitizeStructuredArray(enrichment.socialHighlights);
+
+    // Update lead with enrichment data
+    const updatedLead = await prisma.lead.update({
+      where: { id },
+      data: {
+        companyBrief,
+        contactBrief,
+        competitiveIntel,
+        recommendedAngle,
+        triggerEvents: triggerEvents.length > 0 ? JSON.stringify(triggerEvents) : null,
+        techStack: techStack.length > 0 ? JSON.stringify(techStack) : null,
+        recentNews: recentNews.length > 0 ? JSON.stringify(recentNews) : null,
+        jobPostings: jobPostings.length > 0 ? JSON.stringify(jobPostings) : null,
+        socialActivity: socialHighlights.length > 0
+          ? JSON.stringify(socialHighlights)
+          : (multiSourceData.socialData.posts.length > 0
+            ? JSON.stringify(multiSourceData.socialData)
+            : null),
+        websiteContent: multiSourceData.websiteData.pages.length > 0
+          ? JSON.stringify({
+              pagesScraped: multiSourceData.websiteData.pages.map(p => p.url),
+              hasCareerPage: !!multiSourceData.websiteData.careerPage,
+            })
+          : null,
+        enrichedAt: new Date(),
+        enrichmentVersion: { increment: 1 },
+        status: "ENRICHED",
+      },
+    });
+
+    // Track enrichment sources in activity
+    const sources: string[] = ["Serper"];
+    if (multiSourceData.websiteData.pages.length > 0) sources.push("Web Scraping");
+    if (multiSourceData.socialData.posts.length > 0) sources.push("Social Intel");
+
+    await prisma.activity.create({
+      data: {
+        leadId: id,
+        userId: session.user.id,
+        type: "LEAD_ENRICHED",
+        title: "Lead enriched",
+        description: `Enrichment completed for ${lead.firstName} ${lead.lastName} via ${sources.join(" + ")}`,
+      },
+    });
+
+    return NextResponse.json(updatedLead);
+  } catch (error) {
+    console.error("Error enriching lead:", error);
+
+    // Reset status on error
+    await prisma.lead.update({
+      where: { id: params.id },
+      data: { status: previousStatus },
+    }).catch(() => {});
+
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Internal server error" },
+      { status: 500 }
+    );
+  }
+}
