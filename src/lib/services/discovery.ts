@@ -327,27 +327,46 @@ async function callClaudeApi(
   userMessage: string,
   maxTokens: number = 4096
 ): Promise<ClaudeApiResponse> {
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userMessage }],
-    }),
+  const body = JSON.stringify({
+    model,
+    max_tokens: maxTokens,
+    system: systemPrompt,
+    messages: [{ role: "user", content: userMessage }],
   });
 
-  if (!response.ok) {
+  // Retry on 429 (rate limit) / 529 (overloaded) with backoff, honoring retry-after.
+  const maxRetries = 5;
+  let result: { content?: Array<{ text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } };
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+      },
+      body,
+    });
+
+    if (response.ok) {
+      result = await response.json();
+      break;
+    }
+
+    if ((response.status === 429 || response.status === 529) && attempt < maxRetries) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      const waitMs =
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? retryAfter * 1000
+          : Math.min(3000 * 2 ** attempt, 30000);
+      await new Promise((r) => setTimeout(r, waitMs));
+      continue;
+    }
+
     const errorText = await response.text();
     throw new Error(`Claude API error (${response.status}): ${errorText}`);
   }
 
-  const result = await response.json();
   const text = result.content?.[0]?.text;
   if (!text) throw new Error("No text response from Claude");
 
@@ -992,6 +1011,7 @@ export async function enrichSingleLead(
         linkedinUrl: lead.linkedinUrl,
         title: lead.title,
         industry: lead.industry,
+        companyLocation: lead.companyLocation,
       },
       serperApiKey,
       features
@@ -1072,12 +1092,15 @@ RESEARCH DATA:
 ${researchDocument}
 
 Provide a JSON response with these fields:
+- ownerFirstName: The owner/principal/founder's FIRST name — ONLY if explicitly stated in the research data (e.g. website About/Team page, "owned by", "founded by", a family name in the business name confirmed by the site). Use null if not clearly found. NEVER guess or invent a name.
+- ownerLastName: The owner's LAST name under the same rule, else null.
+- contactEmail: A contact email address that appears verbatim in the research data (the owner's, or a business info@/contact@ address). Must be a real email string found in the data. Use null if none is present. NEVER guess or construct an email.
 - companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
-- contactBrief: A 2-3 sentence overview of the contact's role, background, and social activity/interests
-- competitiveIntel: Key competitive insights (reference specific tools/products from their website and tech stack)
-- recommendedAngle: Best approach angle for outreach (leverage their social posts and interests for personalization)
-- triggerEvents: Array of {title, type, date} — recent trigger events (funding, hires, launches, job postings from career page)
-- techStack: Array of known technologies used (from website, job postings, and search results)
+- contactBrief: A 2-3 sentence overview of the owner/contact and the business, useful for a cold call
+- competitiveIntel: Key competitive insights (reference specific tools/products from their website)
+- recommendedAngle: Best approach angle for outreach
+- triggerEvents: Array of {title, type, date} — recent trigger events (rebrand, new location, hiring, etc.)
+- techStack: Array of known technologies used (from website and search results)
 - recentNews: Array of {title, date, url} — recent news items
 - jobPostings: Array of {title, department} — relevant job postings (from career page scraping)
 - socialHighlights: Array of strings — key social media activity highlights relevant to sales outreach
@@ -1102,6 +1125,31 @@ Return ONLY valid JSON, no markdown.`;
       } else {
         enrichment = { raw: responseText };
       }
+    }
+
+    // Backfill the owner's name + email if the research surfaced them.
+    // Done BEFORE the meaningful-content gate so a discovered contact survives
+    // even when the rest of the briefs come back thin (common for tiny shops).
+    const ownerFirst = sanitizeEnrichmentText(enrichment.ownerFirstName);
+    const ownerLast = sanitizeEnrichmentText(enrichment.ownerLastName);
+    const rawEmail = sanitizeEnrichmentText(enrichment.contactEmail);
+    const validEmail =
+      rawEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail) ? rawEmail.toLowerCase() : null;
+
+    const isPlaceholderName = (value: string | null | undefined) =>
+      !value || ["unknown", "owner", "contact", "n/a"].includes(value.trim().toLowerCase());
+
+    const contactUpdate: { firstName?: string; lastName?: string; email?: string; emailVerified?: boolean } = {};
+    if (ownerFirst && isPlaceholderName(lead.firstName)) {
+      contactUpdate.firstName = ownerFirst;
+      contactUpdate.lastName = ownerLast || "Owner";
+    }
+    if (validEmail && !lead.email) {
+      contactUpdate.email = validEmail;
+      contactUpdate.emailVerified = false;
+    }
+    if (Object.keys(contactUpdate).length > 0) {
+      await prisma.lead.update({ where: { id: leadId }, data: contactUpdate }).catch(() => {});
     }
 
     if (!hasMeaningfulEnrichmentContent(enrichment)) {
@@ -1633,7 +1681,7 @@ export async function runDiscoveryPipeline(
     });
     const scoringLeadMap = new Map(leadsForScoring.map((l) => [l.id, l]));
 
-    const SCORING_CONCURRENCY = 10;
+    const SCORING_CONCURRENCY = 4;
     let scoringIndex = 0;
 
     const scoreWorker = async () => {
@@ -1697,7 +1745,7 @@ export async function runDiscoveryPipeline(
 
     const ENRICH_CONCURRENCY = parseConcurrency(
       process.env.DISCOVERY_ENRICH_CONCURRENCY,
-      6
+      2
     );
     addLog(progress, `Enriching ${qualifiedLeads.length} qualified leads with Serper + Claude (${ENRICH_CONCURRENCY} concurrent)...`);
     await updateJobProgress(jobId, progress);

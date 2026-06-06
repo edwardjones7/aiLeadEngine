@@ -201,7 +201,8 @@ export function PipelineControl({
 
   // Enrichment source toggles
   const [webScraping, setWebScraping] = useState(
-    parseBooleanSetting(initialSettings?.enrichmentWebScraping, false)
+    // Default ON — website scraping (free) is the main source of owner names + emails.
+    parseBooleanSetting(initialSettings?.enrichmentWebScraping, true)
   );
   const [socialIntel, setSocialIntel] = useState(
     parseBooleanSetting(initialSettings?.enrichmentSocialIntel, false)
@@ -246,15 +247,15 @@ export function PipelineControl({
   const [savingDefaults, setSavingDefaults] = useState(false);
   const [savedDefaults, setSavedDefaults] = useState(false);
 
-  // Pipeline options
+  // Pipeline options — default OFF (both require Apollo/Close, which aren't used here)
   const [expandCompanies, setExpandCompanies] = useState(
-    parseBooleanSetting(initialSettings?.pipelineDefaultExpandCompanies, true)
+    parseBooleanSetting(initialSettings?.pipelineDefaultExpandCompanies, false)
   );
   const [expandTopN, setExpandTopN] = useState(
     parseNumberSetting(initialSettings?.pipelineDefaultExpandTopN, 5, 1, 20)
   );
   const [syncToClose, setSyncToClose] = useState(
-    parseBooleanSetting(initialSettings?.pipelineDefaultSyncToClose, true)
+    parseBooleanSetting(initialSettings?.pipelineDefaultSyncToClose, false)
   );
 
   // Quick action state

@@ -20,6 +20,7 @@ export interface EnrichmentContext {
   linkedinUrl?: string | null;
   title?: string | null;
   industry?: string | null;
+  companyLocation?: string | null;
 }
 
 export interface WebsiteData {
@@ -206,11 +207,11 @@ async function runSearchQueries(
   context: EnrichmentContext,
   serperApiKey: string
 ): Promise<Record<string, unknown>[]> {
+  const loc = context.companyLocation ? ` ${context.companyLocation}` : "";
   const queries = [
-    `${context.companyName} company overview`,
-    `${context.companyName} news funding`,
-    `${context.firstName} ${context.lastName} ${context.companyName}`,
-    `${context.companyDomain || context.companyName} technology stack`,
+    `${context.companyName}${loc} owner`,
+    `${context.companyName}${loc} contact email`,
+    `${context.companyName}${loc}`,
   ];
 
   // Import trackUsage once upfront (not per query)
@@ -399,7 +400,7 @@ export function formatForClaudeAnalysis(data: MultiSourceEnrichment): string {
   // Section 1: Web Search Results
   if (data.searchResults.length > 0) {
     sections.push("=== WEB SEARCH RESULTS ===");
-    sections.push(JSON.stringify(data.searchResults, null, 2));
+    sections.push(JSON.stringify(data.searchResults, null, 2).slice(0, 4000));
   }
 
   // Section 2: Company Website Content
@@ -407,7 +408,7 @@ export function formatForClaudeAnalysis(data: MultiSourceEnrichment): string {
     sections.push("\n=== COMPANY WEBSITE (SCRAPED) ===");
     for (const page of data.websiteData.pages) {
       sections.push(`--- ${page.url} ---`);
-      sections.push(page.content.slice(0, 5000)); // Limit per page
+      sections.push(page.content.slice(0, 2000)); // Limit per page (keeps prompt small for rate limits)
     }
   }
 
@@ -415,7 +416,7 @@ export function formatForClaudeAnalysis(data: MultiSourceEnrichment): string {
   if (data.websiteData.careerPage) {
     sections.push("\n=== CAREER PAGE (SCRAPED) ===");
     sections.push(`URL: ${data.websiteData.careerPage.url}`);
-    sections.push(data.websiteData.careerPage.content.slice(0, 3000));
+    sections.push(data.websiteData.careerPage.content.slice(0, 1500));
   }
 
   // Section 4: Social Media Activity
@@ -461,5 +462,7 @@ export function formatForClaudeAnalysis(data: MultiSourceEnrichment): string {
     sections.push(JSON.stringify(data.apifyData.items, null, 2));
   }
 
-  return sections.join("\n");
+  // Hard cap the whole research document so a single enrichment call stays well
+  // within Anthropic's input-token-per-minute rate limit.
+  return sections.join("\n").slice(0, 14000);
 }

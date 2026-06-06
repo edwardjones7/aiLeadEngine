@@ -69,9 +69,10 @@ function parseApifyAgentReference(agentRef: string): {
 
 const CONCURRENCY = {
   apollo: parseConcurrency(process.env.PIPELINE_APOLLO_CONCURRENCY, 5),
-  scoring: parseConcurrency(process.env.PIPELINE_SCORING_CONCURRENCY, 10),
-  // Default lower to reduce provider throttling; can be tuned via env.
-  enrichment: parseConcurrency(process.env.PIPELINE_ENRICH_CONCURRENCY, 6),
+  // Conservative defaults to stay under Anthropic Tier-1 rate limits
+  // (30k input tokens/min). Raise via env once on a higher tier.
+  scoring: parseConcurrency(process.env.PIPELINE_SCORING_CONCURRENCY, 4),
+  enrichment: parseConcurrency(process.env.PIPELINE_ENRICH_CONCURRENCY, 2),
   crm: parseConcurrency(process.env.PIPELINE_CRM_CONCURRENCY, 3, 1, 10),
 };
 
@@ -275,27 +276,46 @@ async function callClaudeApi(
   maxTokens: number = 4096
 ): Promise<{ text: string; usage: { input_tokens: number; output_tokens: number } }> {
   const { estimateCostCents, trackUsage } = await import("./cost-tracking");
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userMessage }],
-    }),
+  const body = JSON.stringify({
+    model,
+    max_tokens: maxTokens,
+    system: systemPrompt,
+    messages: [{ role: "user", content: userMessage }],
   });
 
-  if (!response.ok) {
+  // Retry on 429 (rate limit) / 529 (overloaded) with backoff, honoring retry-after.
+  const maxRetries = 5;
+  let result: { content?: Array<{ text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } };
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+      },
+      body,
+    });
+
+    if (response.ok) {
+      result = await response.json();
+      break;
+    }
+
+    if ((response.status === 429 || response.status === 529) && attempt < maxRetries) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      const waitMs =
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? retryAfter * 1000
+          : Math.min(3000 * 2 ** attempt, 30000);
+      await new Promise((r) => setTimeout(r, waitMs));
+      continue;
+    }
+
     const errorText = await response.text();
     throw new Error(`Claude API error (${response.status}): ${errorText}`);
   }
 
-  const result = await response.json();
   const text = result.content?.[0]?.text;
   if (!text) throw new Error("No text response from Claude");
 
@@ -846,7 +866,7 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
     // ================================================================
     // PHASE 6: Company Expansion (find similar)
     // ================================================================
-    if (expandCompanies && progress.qualified > 0) {
+    if (expandCompanies && apolloKey && progress.qualified > 0) {
       progress.phase = "EXPANDING";
       addLog(progress, "");
       addLog(progress, `--- Phase 6: Company Expansion (top ${expandTopN} companies) ---`);
@@ -980,6 +1000,9 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
           }
         }
       }
+    } else if (expandCompanies && !apolloKey) {
+      addLog(progress, "");
+      addLog(progress, "Company expansion: skipped (requires Apollo, which is not configured)", "warn");
     } else if (!expandCompanies) {
       addLog(progress, "");
       addLog(progress, "Company expansion: skipped (disabled)");

@@ -132,7 +132,9 @@ export async function scrapeUrl(url: string): Promise<ScrapeResult> {
 
 /**
  * Scrape a company's website for enrichment data.
- * Scrapes the main page and about page in parallel.
+ * Scrapes the main page, about page, and contact page in parallel —
+ * the about/contact pages are where small businesses list the owner's
+ * name and a contact email.
  */
 export async function scrapeCompanyWebsite(
   domain: string
@@ -140,10 +142,11 @@ export async function scrapeCompanyWebsite(
   const results: ScrapeResult[] = [];
   const baseUrl = domain.startsWith("http") ? domain : `https://${domain}`;
 
-  // Scrape main page + about page in parallel
-  const [mainResult, aboutResult] = await Promise.allSettled([
+  // Scrape main + about + contact pages in parallel
+  const [mainResult, aboutResult, contactResult] = await Promise.allSettled([
     scrapeUrl(baseUrl),
     scrapeUrl(`${baseUrl}/about`),
+    scrapeUrl(`${baseUrl}/contact`),
   ]);
 
   if (mainResult.status === "fulfilled") {
@@ -154,6 +157,10 @@ export async function scrapeCompanyWebsite(
 
   if (aboutResult.status === "fulfilled" && aboutResult.value.content.length > 200) {
     results.push(aboutResult.value);
+  }
+
+  if (contactResult.status === "fulfilled" && contactResult.value.content.length > 100) {
+    results.push(contactResult.value);
   }
 
   return results;
