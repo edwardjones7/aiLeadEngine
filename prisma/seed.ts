@@ -86,6 +86,38 @@ async function main() {
   // Seed default messaging frameworks
   const frameworks = [
     {
+      name: "Already Running Ads",
+      category: "cold_outreach",
+      description:
+        "For businesses found running active Meta ads. Angle: they're already paying for clicks, but the landing page/system doesn't convert them. Elenos fixes the leak.",
+      templateStructure: JSON.stringify({
+        step1: {
+          channel: "phone",
+          approach:
+            "Cold call. Open by acknowledging you saw they're running Facebook/Instagram ads. Ask one honest question: where are those clicks landing, and is it converting? Name the leak (ads sending traffic to a weak or missing site). Offer the free 30-minute diagnostic. Craftsman to craftsman, no pitch energy.",
+          tone: "Direct, calm, specific",
+          maxLength: 90,
+          delayDays: 0,
+        },
+        step2: {
+          channel: "email",
+          approach:
+            "Acknowledge they're already paying for clicks. One line on the gap (paying for traffic, losing it at the landing page). One line on what Elenos builds. Soft CTA to a 30-minute call. No jargon, no hype.",
+          tone: "Peer, plain English",
+          maxLength: 110,
+          delayDays: 2,
+        },
+        step3: {
+          channel: "email",
+          approach:
+            "Reference a concrete before/after of a fixed landing page converting ad traffic. Make it easy to say no. Final clear CTA.",
+          tone: "Helpful, respectful",
+          maxLength: 80,
+          delayDays: 4,
+        },
+      }),
+    },
+    {
       name: "Pain-Led Cold Open",
       category: "cold_outreach",
       description:

@@ -20,6 +20,8 @@ import {
   getSystemSetting,
   isGoogleMapsActor,
   buildGoogleMapsActorInput,
+  isFacebookAdsActor,
+  buildFacebookAdsActorInput,
 } from "./discovery";
 import { syncLeadToClose, loadCloseSyncConfig, type SyncResult } from "./close";
 import { resolveCloseApiKey } from "./close-key";
@@ -256,7 +258,7 @@ Weighted scoring rubric — award points per dimension, total 0-100:
 - Business establishment (0-15): Review count and rating signal a real, established business. 30+ reviews and 4.5+ rating is ideal; very few reviews scores low.
 - Site quality gap (0-15): How much room to improve their web presence? No site or a bad/template site = full points; a modern custom site = 0 (near-disqualifier).
 - Geography (0-10): Target region NJ, PA, DE, MD, NY, CT, MA = full; nearby East Coast = partial; West Coast / Mountain West = 0.
-- Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change.
+- Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change. "Running Meta ads (ACTIVE)" in the description is a strong signal — they already pay for traffic.
 - Owner accessibility (0-5): A listed phone number (owner-operated, reachable by cold call) scores points.
 
 Qualification threshold: 65. Score at or above 65 = QUALIFIED.
@@ -716,8 +718,11 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
 
           try {
             const isMaps = isGoogleMapsActor(actorRef);
+            const isFbAds = !isMaps && isFacebookAdsActor(actorRef);
             const actorInput = isMaps
               ? buildGoogleMapsActorInput(icp as IcpRecord, remaining)
+              : isFbAds
+              ? buildFacebookAdsActorInput(icp as IcpRecord, remaining)
               : {
                   icpName: icp.name,
                   icpDescription: icp.richDescription,
@@ -729,8 +734,11 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
                   companySizeMax: icp.companySizeMax,
                   maxLeads: remaining,
                 };
+            const leadSource = isFbAds ? "FACEBOOK_ADS" : isMaps ? "GOOGLE_MAPS" : "APIFY_ACTOR";
             if (isMaps) {
               addLog(progress, `Apify Google Maps actor detected — searching ${safeParseArray(icp.targetIndustries).length || 1} verticals near ${(icp.targetLocations ? safeParseArray(icp.targetLocations)[0] : null) || "United States"}`);
+            } else if (isFbAds) {
+              addLog(progress, `Apify Facebook Ads Library actor detected — searching active advertisers in ${safeParseArray(icp.targetIndustries).length || 1} verticals${icp.targetLocations ? ` near ${safeParseArray(icp.targetLocations)[0]}` : ""}`);
             }
 
             const apifyResult = await runApifyAgent({
@@ -755,7 +763,7 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
               {
                 batchId: batch.id,
                 maxToCreate: remaining,
-                source: "APIFY_ACTOR",
+                source: leadSource,
               }
             );
             leadIds = [...leadIds, ...ingested.leadIds];

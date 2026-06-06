@@ -25,6 +25,8 @@ export type LeadStatus = (typeof LEAD_STATUSES)[number]["value"];
 // ============================================================
 
 export const LEAD_SOURCES = [
+  { value: "GOOGLE_MAPS", label: "Google Maps" },
+  { value: "FACEBOOK_ADS", label: "Facebook Ads" },
   { value: "APOLLO_SEARCH", label: "Apollo Search" },
   { value: "APOLLO_TRIGGER", label: "Apollo Trigger" },
   { value: "APIFY_ACTOR", label: "Apify Actor" },

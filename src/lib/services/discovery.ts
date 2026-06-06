@@ -295,6 +295,60 @@ export function buildGoogleMapsActorInput(
   };
 }
 
+// ============================================================
+// Facebook Ads Library (Apify) discovery support
+// ============================================================
+// Recommended actor: curious_coder/facebook-ads-library-scraper
+// (alt: apify/facebook-ads-scraper). Finds businesses running ACTIVE ads —
+// the highest-intent segment ("already paying for clicks").
+const FACEBOOK_ADS_ACTOR_HINTS = [
+  "facebook-ads-library",
+  "facebook-ad-library",
+  "facebook-ads-scraper",
+  "fb-ads",
+  "ads-library",
+  "curious_coder/facebook",
+];
+
+export function isFacebookAdsActor(actorRef: string): boolean {
+  const ref = actorRef.trim().toLowerCase();
+  return FACEBOOK_ADS_ACTOR_HINTS.some((hint) => ref.includes(hint));
+}
+
+/**
+ * Builds input for an Apify Facebook Ads Library scraper from an ICP.
+ * Verticals become search terms (biased to the target region), country US,
+ * active ads only. Returns more items than `remaining` since one advertiser
+ * usually has many ads (deduped to one lead downstream).
+ */
+export function buildFacebookAdsActorInput(
+  icp: { targetIndustries: string; targetLocations: string | null },
+  remaining: number
+): Record<string, unknown> {
+  const verticals = safeParseArray(icp.targetIndustries);
+  const baseTerms = verticals.length > 0 ? verticals : ["home services"];
+  const locations = icp.targetLocations ? safeParseArray(icp.targetLocations) : [];
+  const region = locations.length > 0 ? locations[0] : "";
+  const searchTerms = region ? baseTerms.map((t) => `${t} ${region}`) : baseTerms;
+
+  // curious_coder/facebook-ads-library-scraper takes Ads Library SEARCH URLs
+  // (input.urls), not raw keywords. Build one active-ads search URL per term.
+  const urls = searchTerms.map((term) => ({
+    url: `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=US&q=${encodeURIComponent(
+      term
+    )}&search_type=keyword_unordered&media_type=all`,
+    method: "GET",
+  }));
+
+  // Pull extra ads — many ads per advertiser collapse to one lead after dedup.
+  const count = Math.max(20, remaining * 3);
+
+  return {
+    urls,
+    count,
+  };
+}
+
 function normalizeDomain(value: string | null | undefined): string | null {
   if (!value) return null;
   const trimmed = value.trim();
@@ -591,6 +645,73 @@ function candidateFromGoogleMapsPlace(
   };
 }
 
+/**
+ * Detects an Apify Facebook Ads Library item (one ad by an advertiser) and maps
+ * it into a lead candidate. The advertiser (page) becomes the company; the ad's
+ * landing link becomes the website to assess. "Running Meta ads (ACTIVE)" plus
+ * the landing signal are packed into companyDescription so the scorer reads the
+ * buying intent + site gap. Many ads per advertiser dedupe to one lead.
+ */
+function candidateFromFacebookAd(
+  record: Record<string, unknown>
+): ApifyLeadCandidate | null {
+  const snapshot =
+    record.snapshot && typeof record.snapshot === "object"
+      ? (record.snapshot as Record<string, unknown>)
+      : record;
+
+  const isAd =
+    record.pageName != null ||
+    record.page_name != null ||
+    record.adArchiveID != null ||
+    record.ad_archive_id != null ||
+    record.adArchiveId != null ||
+    snapshot.page_name != null;
+  if (!isAd) return null;
+
+  const advertiser = pickString(record, ["pageName", "page_name", "advertiserName"]) ||
+    pickString(snapshot, ["page_name", "pageName"]);
+  if (!advertiser) return null;
+
+  // Landing page the ad points to — the site to assess (or a social page = no site).
+  const linkRaw =
+    pickString(snapshot, ["linkUrl", "link_url", "caption", "link"]) ||
+    pickString(record, ["linkUrl", "link_url", "url"]);
+  const isSocialOnly =
+    !linkRaw ||
+    /facebook\.com|instagram\.com|fb\.me|fb\.com|l\.facebook/i.test(linkRaw);
+  const websiteDomain = isSocialOnly ? null : normalizeDomain(linkRaw);
+
+  const adText =
+    pickString(snapshot, ["body", "adText", "text", "title", "caption"]) ||
+    pickString(record, ["adText", "text"]);
+
+  const descParts = [
+    "Running Meta ads (ACTIVE)",
+    websiteDomain
+      ? `Landing: ${websiteDomain}`
+      : "Landing: Facebook/social page only — no website",
+    adText ? `Ad: ${adText.slice(0, 200)}` : null,
+  ].filter(Boolean);
+
+  return {
+    firstName: "Unknown",
+    lastName: "Owner",
+    companyName: advertiser,
+    email: null,
+    phone: pickString(record, ["phone", "phoneNumber"]),
+    linkedinUrl: null,
+    title: "Owner",
+    seniority: "Owner",
+    companyDomain: websiteDomain,
+    companyLinkedinUrl: null,
+    companySize: null,
+    industry: null,
+    companyLocation: null,
+    companyDescription: descParts.join(" · "),
+  };
+}
+
 function candidateFromApifyItem(item: unknown): ApifyLeadCandidate | null {
   if (!item || typeof item !== "object") return null;
   const record = item as Record<string, unknown>;
@@ -598,6 +719,10 @@ function candidateFromApifyItem(item: unknown): ApifyLeadCandidate | null {
   // Google Maps places are business-shaped, not person-shaped — handle first.
   const placeCandidate = candidateFromGoogleMapsPlace(record);
   if (placeCandidate) return placeCandidate;
+
+  // Facebook Ads Library items (advertiser running ads).
+  const adCandidate = candidateFromFacebookAd(record);
+  if (adCandidate) return adCandidate;
 
   const firstNameRaw = pickString(record, [
     "firstName",
@@ -864,7 +989,7 @@ Weighted scoring rubric — award points per dimension, total 0-100:
 - Business establishment (0-15): Review count and rating signal a real, established business. 30+ reviews and 4.5+ rating is ideal; very few reviews scores low.
 - Site quality gap (0-15): How much room to improve their web presence? No site or a bad/template site = full points; a modern custom site = 0 (near-disqualifier).
 - Geography (0-10): Target region NJ, PA, DE, MD, NY, CT, MA = full; nearby East Coast = partial; West Coast / Mountain West = 0.
-- Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change.
+- Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change. "Running Meta ads (ACTIVE)" in the description is a strong signal — they already pay for traffic.
 - Owner accessibility (0-5): A listed phone number (owner-operated, reachable by cold call) scores points.
 
 Qualification threshold: 65. Score at or above 65 = QUALIFIED.
@@ -1098,7 +1223,7 @@ Provide a JSON response with these fields:
 - companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
 - contactBrief: A 2-3 sentence overview of the owner/contact and the business, useful for a cold call
 - competitiveIntel: Key competitive insights (reference specific tools/products from their website)
-- recommendedAngle: Best approach angle for outreach
+- recommendedAngle: Best approach angle for outreach. IMPORTANT: if the Company Description shows "Running Meta ads", lead the angle with the already-paying-for-clicks pitch — acknowledge they're spending on ads, name the leak (those clicks hit a weak or missing landing page and don't convert), and position Elenos as the system that fixes it.
 - triggerEvents: Array of {title, type, date} — recent trigger events (rebrand, new location, hiring, etc.)
 - techStack: Array of known technologies used (from website and search results)
 - recentNews: Array of {title, date, url} — recent news items
@@ -1567,8 +1692,11 @@ export async function runDiscoveryPipeline(
 
           try {
             const isMaps = isGoogleMapsActor(actorRef);
+            const isFbAds = !isMaps && isFacebookAdsActor(actorRef);
             const actorInput = isMaps
               ? buildGoogleMapsActorInput(icp, remaining)
+              : isFbAds
+              ? buildFacebookAdsActorInput(icp, remaining)
               : {
                   icpName: icp.name,
                   icpDescription: icp.richDescription,
@@ -1580,8 +1708,11 @@ export async function runDiscoveryPipeline(
                   companySizeMax: icp.companySizeMax,
                   maxLeads: remaining,
                 };
+            const leadSource = isFbAds ? "FACEBOOK_ADS" : isMaps ? "GOOGLE_MAPS" : "APIFY_ACTOR";
             if (isMaps) {
               addLog(progress, `Apify Google Maps actor detected — searching ${safeParseArray(icp.targetIndustries).length || 1} verticals near ${(icp.targetLocations ? safeParseArray(icp.targetLocations)[0] : null) || "United States"}`);
+            } else if (isFbAds) {
+              addLog(progress, `Apify Facebook Ads Library actor detected — searching active advertisers in ${safeParseArray(icp.targetIndustries).length || 1} verticals${icp.targetLocations ? ` near ${safeParseArray(icp.targetLocations)[0]}` : ""}`);
             }
 
             const apifyResult = await runApifyAgent({
@@ -1606,7 +1737,7 @@ export async function runDiscoveryPipeline(
               {
                 batchId: batch.id,
                 maxToCreate: remaining,
-                source: "APIFY_ACTOR",
+                source: leadSource,
               }
             );
 

@@ -61,19 +61,14 @@ interface ApifyActorPreset {
 
 const APIFY_DISCOVERY_PRESETS: ApifyActorPreset[] = [
   {
-    actorId: "silentflow/linkedin-sales-navigator-scraper",
-    label: "LinkedIn Sales Navigator Scraper",
-    description: "Discover ICP contacts from Sales Navigator searches and saved lists.",
+    actorId: "nwua9Gu5YrADL7ZDj",
+    label: "Google Maps",
+    description: "Find local trade businesses by vertical + region, with rating, reviews, website, and phone.",
   },
   {
-    actorId: "scraper-engine/linkedin-company-profile-scraper",
-    label: "LinkedIn Company Profile Scraper",
-    description: "Collect company profile data that can seed account discovery.",
-  },
-  {
-    actorId: "pear_fight/crunchbase-scraper",
-    label: "Crunchbase Scraper",
-    description: "Pull startup/company intelligence for net-new account discovery.",
+    actorId: "curious_coder/facebook-ads-library-scraper",
+    label: "Facebook Ads Library",
+    description: "Find businesses running ACTIVE ads — highest-intent ('already paying for clicks'). Scoring flags the ones with a weak/missing site.",
   },
 ];
 
