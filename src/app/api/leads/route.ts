@@ -38,7 +38,16 @@ export async function GET(request: Request) {
     }
 
     if (status) {
-      where.status = status;
+      if (status === "QUALIFIED") {
+        // "Qualified" = every lead that passed qualification, including those
+        // already enriched / sequenced / further along — so one tab shows all
+        // the good leads instead of only those not yet enriched.
+        where.status = {
+          in: ["QUALIFIED", "ENRICHED", "SEQUENCED", "DEPLOYED", "REPLIED", "MEETING_BOOKED"],
+        };
+      } else {
+        where.status = status;
+      }
     }
 
     if (source) {

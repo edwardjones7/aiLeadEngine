@@ -34,7 +34,7 @@ export default async function DashboardPage() {
     recentActivities,
   ] = await Promise.all([
     prisma.lead.count({
-      where: { status: "QUALIFIED" },
+      where: { status: "ENRICHED" },
     }),
     prisma.sequence.count({
       where: { status: "DRAFT" },
@@ -102,7 +102,7 @@ export default async function DashboardPage() {
       title: "Leads Waiting",
       value: leadsWaiting,
       icon: Users,
-      description: "Qualified & ready to enrich",
+      description: "Enriched & ready for outreach",
       color: "text-blue-600",
       bg: "bg-blue-50",
     },
@@ -135,7 +135,7 @@ export default async function DashboardPage() {
   const actionItems = [
     {
       priority: "high" as const,
-      text: `${leadsWaiting} qualified leads ready for enrichment`,
+      text: `${leadsWaiting} enriched leads ready for outreach`,
       visible: leadsWaiting > 0,
     },
     {
