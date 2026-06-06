@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { LEAD_STATUSES } from "@/lib/constants";
+import { EditLeadDialog } from "@/components/leads/edit-lead-dialog";
 
 interface LeadDetailPageProps {
   params: Promise<{ id: string }>;
@@ -174,6 +175,22 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <EditLeadDialog
+            lead={{
+              id: lead.id,
+              firstName: lead.firstName,
+              lastName: lead.lastName,
+              email: lead.email,
+              phone: lead.phone,
+              title: lead.title,
+              companyName: lead.companyName,
+              companyDomain: lead.companyDomain,
+              industry: lead.industry,
+              companyLocation: lead.companyLocation,
+              companyDescription: lead.companyDescription,
+              status: lead.status,
+            }}
+          />
           <Button variant="outline" size="sm">
             <RefreshCw className="mr-2 h-3.5 w-3.5" />
             Re-Enrich
