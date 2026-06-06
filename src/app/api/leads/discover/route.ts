@@ -72,7 +72,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Verify Apollo API key is available (env or system setting)
+    // Verify at least one discovery source is configured (Apollo OR Apify Google Maps).
     const apolloKey =
       process.env.APOLLO_API_KEY ||
       (
@@ -81,9 +81,27 @@ export async function POST(request: Request) {
           select: { value: true },
         })
       )?.value;
-    if (!apolloKey) {
+
+    const apifyToken =
+      process.env.APIFY_API_TOKEN ||
+      (
+        await prisma.systemSetting.findUnique({
+          where: { key: "apifyApiKey" },
+          select: { value: true },
+        })
+      )?.value;
+    const [apifyEnabledSetting, apifyActorSetting] = await Promise.all([
+      prisma.systemSetting.findUnique({ where: { key: "apifyDiscoveryEnabled" }, select: { value: true } }),
+      prisma.systemSetting.findUnique({ where: { key: "apifyDiscoveryActorId" }, select: { value: true } }),
+    ]);
+    const apifyDiscoveryReady =
+      !!apifyToken &&
+      ["1", "true", "yes", "on"].includes((apifyEnabledSetting?.value || "").trim().toLowerCase()) &&
+      !!apifyActorSetting?.value?.trim();
+
+    if (!apolloKey && !apifyDiscoveryReady) {
       return NextResponse.json(
-        { error: "Apollo API key not configured" },
+        { error: "No discovery source configured. Add an Apollo API key, or enable Apify discovery with an actor ID in Settings." },
         { status: 400 }
       );
     }

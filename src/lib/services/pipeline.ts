@@ -18,6 +18,8 @@ import {
   createLeadsFromApifyDatasetItems,
   enrichSingleLead,
   getSystemSetting,
+  isGoogleMapsActor,
+  buildGoogleMapsActorInput,
 } from "./discovery";
 import { syncLeadToClose, loadCloseSyncConfig, type SyncResult } from "./close";
 import { resolveCloseApiKey } from "./close-key";
@@ -232,7 +234,7 @@ function safeParseArray(json: string): string[] {
 // Scoring (inlined to avoid circular dep, mirrors discovery.ts)
 // ============================================================
 
-const ICP_SCORING_PROMPT = `You are an expert B2B sales analyst specializing in Ideal Customer Profile (ICP) scoring. Your job is to analyze a lead against an ICP definition and produce a precise score with detailed reasoning.
+const ICP_SCORING_PROMPT = `You are a lead-qualification analyst for Elenos, a software studio that builds websites, lead systems, and AI operators for local service businesses (home & auto trades). Score a prospect business against the Ideal Customer Profile and explain why.
 
 You must respond with ONLY a valid JSON object (no markdown, no explanation outside JSON) with this exact structure:
 {
@@ -245,18 +247,25 @@ You must respond with ONLY a valid JSON object (no markdown, no explanation outs
   }
 }
 
-Scoring Criteria:
-- Title/Role Match (0-25 points): How well does the contact's title match the target titles and seniority?
-- Company Fit (0-25 points): Does the company match size, industry, and location requirements?
-- Pain Signal Alignment (0-25 points): Based on the company description and context, how likely are they experiencing the defined pain points?
-- Timing/Trigger Signals (0-25 points): Are there indicators of buying urgency?
+Most leads come from Google Maps. Read the signals from the "Company Description" field, which may contain the Google rating, review count, website presence (or "Website: NONE"), business category, and location. A MISSING or weak website on an otherwise established, well-reviewed business is the single strongest buying signal — Elenos sells the website/system that fixes exactly that.
+
+Weighted scoring rubric — award points per dimension, total 0-100:
+- Pain signals (0-25): No website / "Website: NONE", template or outdated site, Facebook-only presence, strong reviews but weak web presence. More/clearer pain = higher.
+- Vertical fit (0-20): Is the category a target trade? Best: electrical, HVAC, plumbing, roofing, auto repair/body/detailing. Good: landscaping, pest control, tree service, restoration, cleaning, pool, fencing, masonry, pressure washing, septic. OK: real estate, insurance, med spa, chiropractic, bookkeeping. Excluded (score 0): restaurants, cafes, bars, ecommerce, SaaS, coaches, marketing agencies, enterprise B2B.
+- Business establishment (0-15): Review count and rating signal a real, established business. 30+ reviews and 4.5+ rating is ideal; very few reviews scores low.
+- Site quality gap (0-15): How much room to improve their web presence? No site or a bad/template site = full points; a modern custom site = 0 (near-disqualifier).
+- Geography (0-10): Target region NJ, PA, DE, MD, NY, CT, MA = full; nearby East Coast = partial; West Coast / Mountain West = 0.
+- Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change.
+- Owner accessibility (0-5): A listed phone number (owner-operated, reachable by cold call) scores points.
+
+Qualification threshold: 65. Score at or above 65 = QUALIFIED.
 
 Timing Scores:
-- "hot": Score 80+, strong buying signals, active pain, recent trigger events
-- "warm": Score 50-79, moderate fit, some pain signals, worth engaging
-- "nurture": Score below 50, long-term potential but not ready now
+- "hot": 80+, established business with a clear web gap and/or active buying signals — call now.
+- "warm": 65-79, solid fit worth engaging.
+- "nurture": below 65, weak fit, no web gap, or out of region.
 
-Disqualifiers should result in a score of 0-10 with clear reasoning.`;
+Disqualifiers (modern custom site already in place, in-house marketing team, excluded category, West-Coast/Mountain-West market, business winding down) should result in a score of 0-15 with clear reasoning.`;
 
 async function callClaudeApi(
   apiKey: string,
@@ -557,7 +566,15 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
     let searchResults: Array<{ id: string }> = [];
     let currentPage = 1;
 
-    while (searchResults.length < maxLeads) {
+    // Apollo is optional. If no key is configured, skip Apollo and rely on the
+    // Apify discovery source below (e.g. Google Maps).
+    const apolloKey = await getSystemSetting("apolloApiKey");
+    if (!apolloKey) {
+      addLog(progress, "Apollo API key not configured — skipping Apollo search, using Apify discovery source only", "warn");
+      await updateJobProgress(jobId, progress);
+    }
+
+    while (apolloKey && searchResults.length < maxLeads) {
       apolloParams.page = currentPage;
       apolloParams.per_page = Math.min(maxLeads - searchResults.length, 100);
 
@@ -678,20 +695,28 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
           await updateJobProgress(jobId, progress);
 
           try {
+            const isMaps = isGoogleMapsActor(actorRef);
+            const actorInput = isMaps
+              ? buildGoogleMapsActorInput(icp as IcpRecord, remaining)
+              : {
+                  icpName: icp.name,
+                  icpDescription: icp.richDescription,
+                  targetTitles: safeParseArray(icp.targetTitles),
+                  targetSeniority: safeParseArray(icp.targetSeniority),
+                  targetIndustries: safeParseArray(icp.targetIndustries),
+                  targetLocations: icp.targetLocations ? safeParseArray(icp.targetLocations) : [],
+                  companySizeMin: icp.companySizeMin,
+                  companySizeMax: icp.companySizeMax,
+                  maxLeads: remaining,
+                };
+            if (isMaps) {
+              addLog(progress, `Apify Google Maps actor detected — searching ${safeParseArray(icp.targetIndustries).length || 1} verticals near ${(icp.targetLocations ? safeParseArray(icp.targetLocations)[0] : null) || "United States"}`);
+            }
+
             const apifyResult = await runApifyAgent({
               agentType,
               agentId,
-              input: {
-                icpName: icp.name,
-                icpDescription: icp.richDescription,
-                targetTitles: safeParseArray(icp.targetTitles),
-                targetSeniority: safeParseArray(icp.targetSeniority),
-                targetIndustries: safeParseArray(icp.targetIndustries),
-                targetLocations: icp.targetLocations ? safeParseArray(icp.targetLocations) : [],
-                companySizeMin: icp.companySizeMin,
-                companySizeMax: icp.companySizeMax,
-                maxLeads: remaining,
-              },
+              input: actorInput,
               waitForFinishSecs: 60,
               fetchDatasetItems: true,
               datasetItemsLimit: Math.min(remaining * 4, 2000),

@@ -525,11 +525,11 @@ export function PipelineControl({
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5">
-            {/* Apollo - active */}
+            {/* Primary discovery source - active */}
             <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50 p-2.5">
               <div className="flex items-center gap-2">
                 <div className="h-2 w-2 rounded-full bg-green-500" />
-                <span className="text-sm font-medium">Apollo.io</span>
+                <span className="text-sm font-medium">Google Maps (Apify)</span>
               </div>
               <Badge className="bg-green-100 text-green-700 border-green-200 text-[10px]">
                 Active
@@ -1013,7 +1013,7 @@ export function PipelineControl({
             <div className="text-[11px] text-gray-500 space-y-0.5">
               <p className="font-medium text-gray-700 text-xs">Pipeline flow:</p>
               <p>
-                Apollo Search → ICP Score → Enrich
+                Discover (Google Maps) → ICP Score → Enrich
                 {expandCompanies && " → Expand"}
                 {syncToClose && " → Close CRM"}
               </p>

@@ -35,7 +35,7 @@ interface JobStatus {
 
 const PHASE_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
   SEARCHING: {
-    label: "Searching Apollo for prospects...",
+    label: "Discovering businesses (Google Maps)...",
     icon: <Search className="h-4 w-4 animate-pulse" />,
   },
   DEDUPLICATING: {

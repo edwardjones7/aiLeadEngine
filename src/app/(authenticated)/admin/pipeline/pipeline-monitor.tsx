@@ -99,8 +99,8 @@ interface PipelineMonitorProps {
 // ============================================================
 
 const PHASE_LABELS: Record<string, string> = {
-  SEARCHING: "Searching Apollo",
-  ENRICHING_APOLLO: "Enriching Contacts (Apollo)",
+  SEARCHING: "Discovering (Google Maps)",
+  ENRICHING_APOLLO: "Preparing Contacts",
   ENRICHING_CONTACTS: "Enriching Contacts",
   DEDUPLICATING: "Deduplicating",
   CREATING_LEADS: "Creating Leads",
@@ -559,7 +559,7 @@ interface PhaseStep {
 
 const FULL_PIPELINE_STEPS: PhaseStep[] = [
   { key: "SEARCHING", label: "Discovery", icon: Search, countKey: "searched" },
-  { key: "ENRICHING_APOLLO", label: "Apollo", icon: Users, countKey: "apolloEnriched" },
+  { key: "ENRICHING_APOLLO", label: "Contacts", icon: Users, countKey: "apolloEnriched" },
   { key: "SCORING", label: "Scoring", icon: BarChart3, countKey: "scored" },
   { key: "ENRICHING", label: "Enrichment", icon: Sparkles, countKey: "enriched" },
   { key: "EXPANDING", label: "Expansion", icon: Building2, countKey: "companiesExpanded" },

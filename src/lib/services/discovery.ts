@@ -247,6 +247,54 @@ function parseApifyAgentReference(agentRef: string): {
   return { agentType: "ACTOR", agentId: normalized };
 }
 
+// ============================================================
+// Google Maps (Apify) discovery support
+// ============================================================
+
+// The Apify "Google Maps Scraper" actor (compass/crawler-google-places,
+// id nwua9Gu5YrADL7ZDj). Recognized by id or slug so we can send it a
+// Maps-shaped input instead of the generic person-search input.
+const GOOGLE_MAPS_ACTOR_HINTS = [
+  "nwua9gu5yradl7zdj",
+  "crawler-google-places",
+  "google-places",
+  "google-maps",
+  "compass/",
+];
+
+export function isGoogleMapsActor(actorRef: string): boolean {
+  const ref = actorRef.trim().toLowerCase();
+  return GOOGLE_MAPS_ACTOR_HINTS.some((hint) => ref.includes(hint));
+}
+
+/**
+ * Builds input for the Apify Google Maps Scraper from an ICP.
+ * Verticals (targetIndustries) become search terms; the first target
+ * location becomes the locationQuery. Place count is capped to `remaining`.
+ */
+export function buildGoogleMapsActorInput(
+  icp: { targetIndustries: string; targetLocations: string | null },
+  remaining: number
+): Record<string, unknown> {
+  const verticals = safeParseArray(icp.targetIndustries);
+  const searchTerms = verticals.length > 0 ? verticals : ["home services"];
+
+  const locations = icp.targetLocations ? safeParseArray(icp.targetLocations) : [];
+  const locationQuery = locations.length > 0 ? `${locations[0]}, United States` : "United States";
+
+  // Spread the remaining budget across the search terms.
+  const perSearch = Math.max(1, Math.ceil(remaining / searchTerms.length));
+
+  return {
+    searchStringsArray: searchTerms,
+    locationQuery,
+    maxCrawledPlacesPerSearch: perSearch,
+    language: "en",
+    // Skip places that are permanently/temporarily closed.
+    skipClosedPlaces: true,
+  };
+}
+
 function normalizeDomain(value: string | null | undefined): string | null {
   if (!value) return null;
   const trimmed = value.trim();
@@ -463,9 +511,74 @@ function splitName(fullName: string | null): { firstName: string; lastName: stri
   return { firstName, lastName };
 }
 
+/**
+ * Detects an Apify Google Maps "place" item (business, not a person) and maps
+ * it into a lead candidate. The business name becomes companyName; there is no
+ * contact person, so the name is a placeholder. The qualifying signals (Google
+ * rating, review count, website presence, category, location) are packed into
+ * companyDescription so the scorer can read them — the Lead schema has no
+ * dedicated columns for them yet.
+ */
+function candidateFromGoogleMapsPlace(
+  record: Record<string, unknown>
+): ApifyLeadCandidate | null {
+  const isPlace =
+    record.placeId != null ||
+    record.place_id != null ||
+    record.categoryName != null ||
+    record.totalScore != null ||
+    record.reviewsCount != null;
+  if (!isPlace) return null;
+
+  const businessName = pickString(record, ["title", "name", "businessName", "company"]);
+  if (!businessName) return null;
+
+  const website = pickString(record, ["website", "url", "domain"]);
+  const websiteDomain =
+    website && !/google\.com\/maps/i.test(website) ? normalizeDomain(website) : null;
+  const category = pickString(record, ["categoryName", "category"]);
+  const city = pickString(record, ["city", "locality"]);
+  const state = pickString(record, ["state", "region", "administrativeArea"]);
+  const ratingRaw = pickString(record, ["totalScore", "rating", "stars"]);
+  const reviewsRaw = pickString(record, ["reviewsCount", "reviews", "userRatingCount"]);
+
+  const locationParts = [city, state].filter(Boolean);
+  const location = locationParts.length > 0 ? locationParts.join(", ") : null;
+
+  // Human-readable signal line the Claude scorer reads off companyDescription.
+  const descParts = [
+    ratingRaw ? `Google rating: ${ratingRaw}★` : "Google rating: unknown",
+    reviewsRaw ? `${reviewsRaw} reviews` : "review count unknown",
+    websiteDomain ? `Website: ${websiteDomain}` : "Website: NONE (no site listed)",
+    category ? `Category: ${category}` : null,
+    location ? `Location: ${location}` : null,
+  ].filter(Boolean);
+
+  return {
+    firstName: "Unknown",
+    lastName: "Owner",
+    companyName: businessName,
+    email: null,
+    phone: pickString(record, ["phone", "phoneUnformatted", "phoneNumber", "phone_number"]),
+    linkedinUrl: null,
+    title: "Owner",
+    seniority: "Owner",
+    companyDomain: websiteDomain,
+    companyLinkedinUrl: null,
+    companySize: null,
+    industry: category,
+    companyLocation: location,
+    companyDescription: descParts.join(" · "),
+  };
+}
+
 function candidateFromApifyItem(item: unknown): ApifyLeadCandidate | null {
   if (!item || typeof item !== "object") return null;
   const record = item as Record<string, unknown>;
+
+  // Google Maps places are business-shaped, not person-shaped — handle first.
+  const placeCandidate = candidateFromGoogleMapsPlace(record);
+  if (placeCandidate) return placeCandidate;
 
   const firstNameRaw = pickString(record, [
     "firstName",
@@ -711,7 +824,7 @@ export async function createLeadsFromApifyDatasetItems(
 // Score a Single Lead
 // ============================================================
 
-const ICP_SCORING_PROMPT = `You are an expert B2B sales analyst specializing in Ideal Customer Profile (ICP) scoring. Your job is to analyze a lead against an ICP definition and produce a precise score with detailed reasoning.
+const ICP_SCORING_PROMPT = `You are a lead-qualification analyst for Elenos, a software studio that builds websites, lead systems, and AI operators for local service businesses (home & auto trades). Score a prospect business against the Ideal Customer Profile and explain why.
 
 You must respond with ONLY a valid JSON object (no markdown, no explanation outside JSON) with this exact structure:
 {
@@ -724,18 +837,25 @@ You must respond with ONLY a valid JSON object (no markdown, no explanation outs
   }
 }
 
-Scoring Criteria:
-- Title/Role Match (0-25 points): How well does the contact's title match the target titles and seniority?
-- Company Fit (0-25 points): Does the company match size, industry, and location requirements?
-- Pain Signal Alignment (0-25 points): Based on the company description and context, how likely are they experiencing the defined pain points?
-- Timing/Trigger Signals (0-25 points): Are there indicators of buying urgency?
+Most leads come from Google Maps. Read the signals from the "Company Description" field, which may contain the Google rating, review count, website presence (or "Website: NONE"), business category, and location. A MISSING or weak website on an otherwise established, well-reviewed business is the single strongest buying signal — Elenos sells the website/system that fixes exactly that.
+
+Weighted scoring rubric — award points per dimension, total 0-100:
+- Pain signals (0-25): No website / "Website: NONE", template or outdated site, Facebook-only presence, strong reviews but weak web presence. More/clearer pain = higher.
+- Vertical fit (0-20): Is the category a target trade? Best: electrical, HVAC, plumbing, roofing, auto repair/body/detailing. Good: landscaping, pest control, tree service, restoration, cleaning, pool, fencing, masonry, pressure washing, septic. OK: real estate, insurance, med spa, chiropractic, bookkeeping. Excluded (score 0): restaurants, cafes, bars, ecommerce, SaaS, coaches, marketing agencies, enterprise B2B.
+- Business establishment (0-15): Review count and rating signal a real, established business. 30+ reviews and 4.5+ rating is ideal; very few reviews scores low.
+- Site quality gap (0-15): How much room to improve their web presence? No site or a bad/template site = full points; a modern custom site = 0 (near-disqualifier).
+- Geography (0-10): Target region NJ, PA, DE, MD, NY, CT, MA = full; nearby East Coast = partial; West Coast / Mountain West = 0.
+- Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change.
+- Owner accessibility (0-5): A listed phone number (owner-operated, reachable by cold call) scores points.
+
+Qualification threshold: 65. Score at or above 65 = QUALIFIED.
 
 Timing Scores:
-- "hot": Score 80+, strong buying signals, active pain, recent trigger events
-- "warm": Score 50-79, moderate fit, some pain signals, worth engaging
-- "nurture": Score below 50, long-term potential but not ready now
+- "hot": 80+, established business with a clear web gap and/or active buying signals — call now.
+- "warm": 65-79, solid fit worth engaging.
+- "nurture": below 65, weak fit, no web gap, or out of region.
 
-Disqualifiers should result in a score of 0-10 with clear reasoning.`;
+Disqualifiers (modern custom site already in place, in-house marketing team, excluded category, West-Coast/Mountain-West market, business winding down) should result in a score of 0-15 with clear reasoning.`;
 
 async function scoreLead(
   leadId: string,
@@ -1238,7 +1358,15 @@ export async function runDiscoveryPipeline(
     const MAX_PAGES = 50; // Allow up to 50 pages (5000 results)
     const MAX_CONSECUTIVE_EMPTY = 5; // Reset to page 1 after 5 consecutive pages of all duplicates
 
-    while (newPeople.length < dailyLimit && currentPage <= MAX_PAGES) {
+    // Apollo is optional. If no key is configured, skip Apollo search entirely
+    // and rely on the Apify discovery source below (e.g. Google Maps).
+    const apolloKey = await getSystemSetting("apolloApiKey");
+    if (!apolloKey) {
+      addLog(progress, "Apollo API key not configured — skipping Apollo search, using Apify discovery source only", "warn");
+      await updateJobProgress(jobId, progress);
+    }
+
+    while (apolloKey && newPeople.length < dailyLimit && currentPage <= MAX_PAGES) {
       // Search this page
       apolloParams.page = currentPage;
       apolloParams.per_page = 100; // Always fetch full pages for efficiency
@@ -1390,20 +1518,28 @@ export async function runDiscoveryPipeline(
           await updateJobProgress(jobId, progress);
 
           try {
+            const isMaps = isGoogleMapsActor(actorRef);
+            const actorInput = isMaps
+              ? buildGoogleMapsActorInput(icp, remaining)
+              : {
+                  icpName: icp.name,
+                  icpDescription: icp.richDescription,
+                  targetTitles: safeParseArray(icp.targetTitles),
+                  targetSeniority: safeParseArray(icp.targetSeniority),
+                  targetIndustries: safeParseArray(icp.targetIndustries),
+                  targetLocations: icp.targetLocations ? safeParseArray(icp.targetLocations) : [],
+                  companySizeMin: icp.companySizeMin,
+                  companySizeMax: icp.companySizeMax,
+                  maxLeads: remaining,
+                };
+            if (isMaps) {
+              addLog(progress, `Apify Google Maps actor detected — searching ${safeParseArray(icp.targetIndustries).length || 1} verticals near ${(icp.targetLocations ? safeParseArray(icp.targetLocations)[0] : null) || "United States"}`);
+            }
+
             const apifyResult = await runApifyAgent({
               agentType,
               agentId,
-              input: {
-                icpName: icp.name,
-                icpDescription: icp.richDescription,
-                targetTitles: safeParseArray(icp.targetTitles),
-                targetSeniority: safeParseArray(icp.targetSeniority),
-                targetIndustries: safeParseArray(icp.targetIndustries),
-                targetLocations: icp.targetLocations ? safeParseArray(icp.targetLocations) : [],
-                companySizeMin: icp.companySizeMin,
-                companySizeMax: icp.companySizeMax,
-                maxLeads: remaining,
-              },
+              input: actorInput,
               waitForFinishSecs: 60,
               fetchDatasetItems: true,
               datasetItemsLimit: Math.min(remaining * 4, 2000),

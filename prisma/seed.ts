@@ -30,49 +30,57 @@ async function main() {
   });
   console.log("Created admin user:", admin.email);
 
-  // Seed default ICP definition
-  const existingIcp = await prisma.icpDefinition.findFirst({
-    where: { name: "Primary ICP" },
-  });
+  // Seed the Elenos ICP. Remove the legacy generic "Primary ICP" if present.
+  await prisma.icpDefinition.deleteMany({ where: { name: "Primary ICP" } });
 
-  if (!existingIcp) {
-    await prisma.icpDefinition.create({
-      data: {
-        name: "Primary ICP",
-        isActive: true,
-        targetTitles: JSON.stringify([
-          "VP of Sales",
-          "Head of Sales",
-          "Director of Sales",
-          "CRO",
-          "Chief Revenue Officer",
-          "SVP Sales",
-          "Sales Director",
-          "VP Revenue Operations",
-        ]),
-        targetSeniority: JSON.stringify(["VP", "Director", "C-Suite"]),
-        companySizeMin: 50,
-        companySizeMax: 2000,
-        targetIndustries: JSON.stringify([
-          "SaaS",
-          "Technology",
-          "Software",
-          "Financial Services",
-          "Insurance",
-          "Real Estate Tech",
-        ]),
-        richDescription:
-          "B2B companies with sales teams of 10-200 reps. Ideally series A-C stage SaaS companies that are scaling rapidly. They care about sales performance, rep productivity, and reducing ramp time. Sweet spot is companies that have outgrown ad-hoc sales training but haven't yet invested in a proper sales enablement stack. Often have a VP or Director of Sales who is feeling the pain of inconsistent performance across the team.",
-        painPoints:
-          "1. New reps take too long to ramp (3-6 months vs ideal 30-60 days). 2. No standardized way to evaluate sales calls — managers do ride-alongs manually. 3. Coaching is ad-hoc and inconsistent across managers. 4. Can't identify what top performers do differently from struggling reps. 5. No way to practice difficult selling scenarios without burning real prospects. 6. Sales leadership has no data-driven view of team skill gaps.",
-        buyingTriggers:
-          "1. Just raised funding (Series A-C) — need to scale sales team fast. 2. Hiring multiple SDRs/AEs — need onboarding at scale. 3. New VP/Director of Sales — wants to put their stamp on the process. 4. Revenue miss — pressure to improve rep performance. 5. Competitor of theirs just adopted AI tools — fear of falling behind. 6. Posted 'Revenue Operations' or 'Sales Enablement' role — formalizing their sales ops.",
-        disqualifiers:
-          "1. Company has fewer than 5 salespeople (too small). 2. Primarily product-led growth with no outbound sales motion. 3. Government/public sector (slow procurement). 4. Already using Gong + Chorus + SalesLoft (saturated stack, hard to displace all three). 5. Company in active downsizing/layoffs (not buying anything). 6. Non-English-speaking sales team (our product is English-first).",
-        scoreThreshold: 70,
-      },
-    });
-    console.log("Created Primary ICP definition");
+  const icpName = "Northeast Home & Auto Trades";
+  const icpData = {
+    name: icpName,
+    isActive: true,
+    // Discovery is Apify Google Maps driven, so titles/seniority are low-impact,
+    // but kept sensible for any contact-level enrichment.
+    targetTitles: JSON.stringify(["Owner", "Operations Manager"]),
+    targetSeniority: JSON.stringify(["Owner", "Manager"]),
+    companySizeMin: 5,
+    companySizeMax: 25,
+    // These double as the Google Maps search terms (one search per vertical).
+    targetIndustries: JSON.stringify([
+      "electrician",
+      "hvac contractor",
+      "plumber",
+      "roofer",
+      "auto repair",
+      "auto body shop",
+      "auto detailing",
+    ]),
+    // First location is used as the Google Maps locationQuery.
+    targetLocations: JSON.stringify([
+      "New Jersey",
+      "Pennsylvania",
+      "Delaware",
+      "Maryland",
+      "New York",
+      "Connecticut",
+      "Massachusetts",
+    ]),
+    richDescription:
+      "Owner-operated home and auto service businesses in the Northeast US (NJ, PA, DE, MD, NY, CT, MA). $500K-$5M revenue, 5-25 employees, 5+ years in business, 30+ Google reviews at 4.5 stars or better. Best fit: electrical, HVAC, plumbing, roofing, and auto repair/body/detailing shops whose website is missing, outdated, a template, or Facebook-only. These owners are established and reputable, but their web presence does not match the quality of their work — that gap is the opening Elenos sells into.",
+    painPoints:
+      "No website, or a broken/outdated/template site. Strong Google reviews but weak web presence. Running Facebook ads to a poor landing page. Phone not click-to-call, slow mobile site, missing CTAs. Owners were often burned by a prior vendor who delivered nothing; they want more qualified leads and credibility, not jargon.",
+    buyingTriggers:
+      "Running Meta ads, recently rebranded or wrapped the fleet, hiring or expanding, opened a new location, Google reviews crossed 100, just ended a relationship with a previous web/marketing vendor, or a competitor overtook their search presence.",
+    disqualifiers:
+      "Already has a modern custom website. Has an in-house marketing team or is locked into a long-term agency contract. Restaurants, cafes, bars, ecommerce, SaaS, coaches, marketing agencies, or enterprise B2B. West-Coast or Mountain-West market. Business winding down.",
+    scoreThreshold: 65,
+  };
+
+  const existingIcp = await prisma.icpDefinition.findFirst({ where: { name: icpName } });
+  if (existingIcp) {
+    await prisma.icpDefinition.update({ where: { id: existingIcp.id }, data: icpData });
+    console.log("Updated ICP definition:", icpName);
+  } else {
+    await prisma.icpDefinition.create({ data: icpData });
+    console.log("Created ICP definition:", icpName);
   }
 
   // Seed default messaging frameworks
@@ -233,79 +241,90 @@ async function main() {
     }
   }
 
-  // Seed default trigger configs
+  // Remove legacy SaaS trigger configs from the template.
+  await prisma.triggerConfig.deleteMany({
+    where: {
+      name: {
+        in: [
+          "Series B+ Funding",
+          "Sales Team Hiring",
+          "Revenue Leadership Change",
+          "Competitor Disruption",
+        ],
+      },
+    },
+  });
+
+  // Seed trigger configs aligned to target-icp.json trigger_events.
   const triggers = [
     {
-      name: "Series B+ Funding",
-      type: "FUNDING_ROUND",
+      name: "New Location / Expansion",
+      type: "EXPANSION",
       searchQueries: JSON.stringify([
-        "SaaS company Series B funding announcement",
-        "B2B startup Series C funding round",
-        "sales tech company funding announcement",
+        "HVAC plumbing electrical company new location New Jersey",
+        "home services business now open expansion",
+        "auto repair shop second location opening",
       ]),
       keywords: JSON.stringify([
-        "series B",
-        "series C",
-        "raised",
-        "funding round",
-        "million",
+        "new location",
+        "now open",
+        "expanding",
+        "second location",
+        "grand opening",
       ]),
       scoreBoost: 15,
       priority: "hot",
     },
     {
-      name: "Sales Team Hiring",
+      name: "Hiring / Growth",
       type: "JOB_POSTING",
       searchQueries: JSON.stringify([
-        "hiring SDR BDR sales development representative SaaS",
-        "VP Sales job posting SaaS startup",
-        "Head of Sales hiring B2B",
+        "HVAC plumbing electrical company hiring technicians Northeast",
+        "home services now hiring installers",
+        "auto repair shop hiring mechanics",
       ]),
       keywords: JSON.stringify([
-        "SDR",
-        "BDR",
-        "sales development",
-        "account executive",
-        "VP Sales",
-      ]),
-      scoreBoost: 12,
-      priority: "hot",
-    },
-    {
-      name: "Revenue Leadership Change",
-      type: "LEADERSHIP_CHANGE",
-      searchQueries: JSON.stringify([
-        "new VP Sales appointment SaaS",
-        "new CRO Chief Revenue Officer announcement",
-        "Head of Revenue Operations new hire",
-      ]),
-      keywords: JSON.stringify([
-        "appointed",
-        "joins as",
-        "new VP",
-        "new CRO",
-        "promoted to",
+        "now hiring",
+        "join our team",
+        "technician wanted",
+        "hiring installers",
+        "hiring mechanics",
       ]),
       scoreBoost: 10,
       priority: "warm",
     },
     {
-      name: "Competitor Disruption",
-      type: "COMPETITOR_ACQUIRED",
+      name: "Rebrand / New Website / Fleet Wrap",
+      type: "REBRAND",
       searchQueries: JSON.stringify([
-        "Gong acquired",
-        "Chorus acquired",
-        "SalesLoft acquired",
-        "sales training software acquired",
-        "revenue intelligence acquisition",
+        "home services company rebrand new website",
+        "contractor new logo fleet wrap",
       ]),
       keywords: JSON.stringify([
-        "acquired",
-        "acquisition",
-        "merger",
-        "discontinue",
+        "rebrand",
+        "new look",
+        "new website",
+        "new logo",
+        "fleet wrap",
       ]),
-      scoreBoost: 20,
+      scoreBoost: 10,
+      priority: "warm",
+    },
+    {
+      name: "Running Meta Ads / Vendor Change",
+      type: "BUYING_INTENT",
+      searchQueries: JSON.stringify([
+        "home services contractor Facebook ads landing page",
+        "contractor switched marketing agency",
+      ]),
+      keywords: JSON.stringify([
+        "sponsored",
+        "facebook ad",
+        "meta ads",
+        "new marketing",
+        "left agency",
+      ]),
+      scoreBoost: 12,
       priority: "hot",
     },
   ];
@@ -320,38 +339,47 @@ async function main() {
     }
   }
 
-  // Seed default system settings
+  // Seed default system settings.
+  // Discovery is Apify Google Maps driven (Apollo optional). Keys read from env
+  // via getSystemSetting (ANTHROPIC_API_KEY, SERPER_API_KEY, APIFY_API_TOKEN).
   const settings = [
-    { key: "daily_discovery_limit", value: "200" },
-    { key: "icp_score_threshold", value: "70" },
+    // Both key styles are read in different code paths — set both.
+    { key: "daily_discovery_limit", value: "100" },
+    { key: "dailyDiscoveryLimit", value: "100" },
+    { key: "icp_score_threshold", value: "65" },
+    { key: "icpScoreThreshold", value: "65" },
     { key: "enrichment_batch_size", value: "10" },
     { key: "max_sequences_per_day", value: "50" },
+    // Discovery source: Apify Google Maps Scraper (compass/crawler-google-places).
+    { key: "apifyDiscoveryEnabled", value: "true" },
+    { key: "apifyDiscoveryActorId", value: "nwua9Gu5YrADL7ZDj" },
+    // Enrichment: scrape each qualified lead's site to assess the site-quality gap.
+    { key: "enrichmentWebScraping", value: "true" },
+    // Claude model used for scoring + enrichment (must be a valid model id).
+    { key: "claudeModel", value: "claude-sonnet-4-5-20250929" },
     { key: "discovery_cron", value: "0 2 * * *" },
     { key: "trigger_scan_cron", value: "0 */6 * * *" },
     { key: "instantly_sync_cron", value: "0 */2 * * *" },
     { key: "close_sync_cron", value: "*/15 * * * *" },
     {
       key: "company_context",
-      value: `## Company Overview
-We are a B2B company using this outbound engine to discover, enrich, and contact ideal customers.
+      value: `## Elenos
+Elenos is a software studio that builds websites, lead systems, and AI operators for local service businesses. We close the gap between the quality of a trade's work and the quality of their web presence.
 
-## Core Products
-1. Primary Offer: Describe your product or service in one sentence.
-2. Key Value Drivers: List 2-3 outcomes your buyers care about.
-3. Proof Signals: Add measurable results, customer stories, or differentiators.
-4. Buyer Personas: Name the roles you typically sell to.
+## What we sell
+- Website System — production marketing site, SEO foundation, lead capture.
+- Website + Lead System — copywriting, CRM/email automation, booking flow, follow-up.
+- Hosting & care retainer, AI operators, custom software.
+Entry point: a free 30-minute discovery call. A diagnostic, not a pitch.
 
-## Key Results
-- Add 2-3 quantified results here.
-- Keep outcomes realistic and relevant to your audience.
+## Who we serve
+Owner-operated home and auto trades in the Northeast — electrical, HVAC, plumbing, roofing, auto repair/body/detailing. $500K-$5M revenue, 5-25 employees, strong Google reviews, weak or missing website.
 
-## Competitive Positioning
-- Main alternatives your prospects compare against
-- Why your approach is different
-- Where you win consistently
+## How we talk
+Direct, calm, specific. Craftsman to craftsman. Their words: booked solid, slow season, losing leads, already paying for clicks. No jargon, no hype, no exclamation points, no emoji.
 
-## Ideal Meeting Outcome
-15-minute discovery call to validate fit and next steps.`,
+## Ideal outcome
+A booked 30-minute discovery call.`,
     },
   ];
 
