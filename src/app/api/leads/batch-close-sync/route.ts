@@ -6,7 +6,7 @@ import { batchSyncToClose } from "@/lib/services/close";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
 
 // Vercel serverless function timeout — batch sync may take several minutes
-export const maxDuration = 300;
+export const maxDuration = 60;
 const STALE_CLOSE_SYNC_MS = 45 * 60 * 1000;
 
 const batchSyncSchema = z.object({

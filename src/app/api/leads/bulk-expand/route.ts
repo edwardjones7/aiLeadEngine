@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runCompanyExpansion } from "@/lib/services/bulk-operations";
 
 // Vercel serverless function timeout — expansion needs up to 10 min
-export const maxDuration = 800;
+export const maxDuration = 60;
 
 const bulkExpandSchema = z.object({
   ids: z

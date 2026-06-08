@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runFullPipeline } from "@/lib/services/pipeline";
 
 // Vercel serverless function timeout — full pipeline needs up to 15 min
-export const maxDuration = 800;
+export const maxDuration = 60;
 
 const pipelineSchema = z.object({
   icpId: z.string().optional(),

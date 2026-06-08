@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runDiscoveryPipeline } from "@/lib/services/discovery";
 
 // Vercel serverless function timeout — pipeline needs up to 10 min
-export const maxDuration = 800;
+export const maxDuration = 60;
 
 const discoverSchema = z.object({
   icpId: z.string().optional(),

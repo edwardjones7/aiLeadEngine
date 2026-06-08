@@ -13,7 +13,7 @@ import {
 } from "@/lib/services/enrichment-quality";
 
 // Vercel serverless function timeout — single enrichment can take 30-60s
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 async function enrichWithClaude(
   lead: Record<string, unknown>,

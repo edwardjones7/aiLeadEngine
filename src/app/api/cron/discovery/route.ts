@@ -5,7 +5,7 @@ import { runFullPipeline } from "@/lib/services/pipeline";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
 
 // Vercel serverless function timeout — scheduled discovery can run up to 15 min
-export const maxDuration = 800;
+export const maxDuration = 60;
 
 /**
  * POST /api/cron/discovery

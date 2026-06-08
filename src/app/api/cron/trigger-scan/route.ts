@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { runTriggerScan } from "@/lib/services/trigger-scanner";
 
 // Vercel serverless function timeout — trigger scan can be long-running
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 /**
  * POST /api/cron/trigger-scan

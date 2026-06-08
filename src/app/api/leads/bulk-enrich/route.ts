@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runBulkEnrichment } from "@/lib/services/bulk-operations";
 
 // Vercel serverless function timeout — bulk enrichment needs up to 10 min
-export const maxDuration = 800;
+export const maxDuration = 60;
 
 const bulkEnrichSchema = z.object({
   ids: z
