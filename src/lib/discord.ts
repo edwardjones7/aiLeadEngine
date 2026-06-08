@@ -13,10 +13,11 @@ type Channel = "contacts" | "subscribers";
 const BRAND_PURPLE = 0xa200ff;
 
 function webhookFor(channel: Channel): string | undefined {
+  // Accept both singular and plural env var names.
   const specific =
     channel === "contacts"
-      ? process.env.DISCORD_WEBHOOK_URL_CONTACTS
-      : process.env.DISCORD_WEBHOOK_URL_SUBSCRIBERS;
+      ? process.env.DISCORD_WEBHOOK_URL_CONTACTS || process.env.DISCORD_WEBHOOK_URL_CONTACT
+      : process.env.DISCORD_WEBHOOK_URL_SUBSCRIBERS || process.env.DISCORD_WEBHOOK_URL_SUBSCRIBER;
   return specific || process.env.DISCORD_WEBHOOK_URL;
 }
 
