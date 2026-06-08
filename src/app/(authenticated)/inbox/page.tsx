@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { DeleteRowButton } from "@/components/shared/delete-row-button";
 import { Mail, Building2, Tag, Clock, Inbox as InboxIcon, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -117,6 +118,7 @@ export default async function InboxPage() {
                 >
                   {c.status ?? "new"}
                 </Badge>
+                <DeleteRowButton endpoint={`/api/admin/contacts/${c.id}`} label="this contact submission" />
               </div>
               <p className="whitespace-pre-wrap text-sm text-gray-700">{c.message}</p>
               <div className="flex items-center gap-3 text-xs text-gray-400">

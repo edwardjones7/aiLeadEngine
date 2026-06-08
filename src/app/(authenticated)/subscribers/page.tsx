@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { DeleteRowButton } from "@/components/shared/delete-row-button";
 import { AtSign, Download, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -95,12 +96,13 @@ export default async function SubscribersPage() {
                   <TableHead>Source</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Subscribed</TableHead>
+                  <TableHead className="w-10"></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={4} className="py-10 text-center text-sm text-gray-500">
+                    <TableCell colSpan={5} className="py-10 text-center text-sm text-gray-500">
                       No subscribers yet.
                     </TableCell>
                   </TableRow>
@@ -123,6 +125,9 @@ export default async function SubscribersPage() {
                       </TableCell>
                       <TableCell className="text-right text-gray-500">
                         {new Date(s.created_at).toLocaleDateString()}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <DeleteRowButton endpoint={`/api/admin/subscribers/${s.id}`} label="this subscriber" />
                       </TableCell>
                     </TableRow>
                   ))
