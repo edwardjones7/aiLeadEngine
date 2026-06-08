@@ -18,6 +18,8 @@ import {
   Activity,
   Rocket,
   ArrowRightLeft,
+  Inbox,
+  AtSign,
   LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -51,6 +53,11 @@ const mainNavItems: NavItem[] = [
   { label: "Leads", href: "/leads", icon: Users },
   { label: "Sequences", href: "/sequences", icon: Mail },
   { label: "Replies", href: "/replies", icon: MessageSquare },
+];
+
+const websiteNavItems: NavItem[] = [
+  { label: "Inbox", href: "/inbox", icon: Inbox },
+  { label: "Subscribers", href: "/subscribers", icon: AtSign },
 ];
 
 const adminNavItems: NavItem[] = [
@@ -131,6 +138,41 @@ export function Sidebar({ user }: SidebarProps) {
                 </Tooltip>
               );
             })}
+
+            {/* Website Section */}
+            {user.role === "ADMIN" && (
+              <>
+                <Separator className="my-4" />
+                <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-gray-400">
+                  Website
+                </p>
+                {websiteNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = isActive(item.href);
+                  return (
+                    <Tooltip key={item.href}>
+                      <TooltipTrigger asChild>
+                        <Link
+                          href={item.href}
+                          className={cn(
+                            "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                            active
+                              ? "bg-gray-100 text-blue-600"
+                              : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                          )}
+                        >
+                          <Icon className="h-5 w-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" className="md:hidden">
+                        {item.label}
+                      </TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </>
+            )}
 
             {/* Admin Section */}
             {user.role === "ADMIN" && (
