@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { runFullPipeline } from "@/lib/services/pipeline";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 // Vercel serverless function timeout — scheduled discovery can run up to 15 min
 export const maxDuration = 60;
@@ -25,13 +26,12 @@ export async function POST(request: Request) {
       }
     }
 
-    // Check for already-running pipeline
-    const runningJob = await prisma.backgroundJob.findFirst({
-      where: {
-        type: { in: ["FULL_PIPELINE", "LEAD_DISCOVERY", "SCHEDULED_DISCOVERY"] },
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
-    });
+    // Check for already-running pipeline (stale/orphaned jobs are auto-failed)
+    const runningJob = await findActiveJobReapingStale([
+      "FULL_PIPELINE",
+      "LEAD_DISCOVERY",
+      "SCHEDULED_DISCOVERY",
+    ]);
     if (runningJob) {
       return NextResponse.json(
         { error: "A discovery pipeline is already running", jobId: runningJob.id },

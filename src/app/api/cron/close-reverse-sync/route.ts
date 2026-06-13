@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { reverseSync } from "@/lib/services/close";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 const STALE_REVERSE_SYNC_MS = 45 * 60 * 1000;
 
@@ -32,32 +33,15 @@ export async function POST(request: Request) {
       );
     }
 
-    // Check for already-running reverse sync
-    const runningJob = await prisma.backgroundJob.findFirst({
-      where: {
-        type: "CLOSE_REVERSE_SYNC",
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
+    // Check for already-running reverse sync (stale/orphaned jobs are auto-failed)
+    const runningJob = await findActiveJobReapingStale(["CLOSE_REVERSE_SYNC"], {
+      staleMs: STALE_REVERSE_SYNC_MS,
     });
     if (runningJob) {
-      const anchorTime = runningJob.startedAt || runningJob.createdAt;
-      const ageMs = Date.now() - anchorTime.getTime();
-
-      if (ageMs >= STALE_REVERSE_SYNC_MS) {
-        await prisma.backgroundJob.update({
-          where: { id: runningJob.id },
-          data: {
-            status: "FAILED",
-            error: `Marked stale after ${Math.round(ageMs / 60000)}m without completion`,
-            completedAt: new Date(),
-          },
-        });
-      } else {
-        return NextResponse.json(
-          { error: "A reverse sync is already running", jobId: runningJob.id },
-          { status: 409 }
-        );
-      }
+      return NextResponse.json(
+        { error: "A reverse sync is already running", jobId: runningJob.id },
+        { status: 409 }
+      );
     }
 
     // Check there are leads to sync

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { runTriggerScan } from "@/lib/services/trigger-scanner";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 // Vercel serverless function timeout — trigger scan can be long-running
 export const maxDuration = 60;
@@ -24,13 +25,8 @@ export async function POST(request: Request) {
       }
     }
 
-    // Check for already-running trigger scan
-    const runningJob = await prisma.backgroundJob.findFirst({
-      where: {
-        type: "TRIGGER_SCAN",
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
-    });
+    // Check for already-running trigger scan (stale/orphaned jobs are auto-failed)
+    const runningJob = await findActiveJobReapingStale(["TRIGGER_SCAN"]);
     if (runningJob) {
       return NextResponse.json(
         { error: "A trigger scan is already running", jobId: runningJob.id },

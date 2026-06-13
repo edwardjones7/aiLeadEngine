@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { batchSyncToClose } from "@/lib/services/close";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 // Vercel serverless function timeout — batch sync may take several minutes
 export const maxDuration = 60;
@@ -37,32 +38,15 @@ export async function POST(request: Request) {
 
     const { ids } = parsed.data;
 
-    // Check for already-running Close sync job
-    const runningJob = await prisma.backgroundJob.findFirst({
-      where: {
-        type: "CLOSE_SYNC",
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
+    // Check for already-running Close sync job (stale/orphaned jobs are auto-failed)
+    const runningJob = await findActiveJobReapingStale(["CLOSE_SYNC"], {
+      staleMs: STALE_CLOSE_SYNC_MS,
     });
     if (runningJob) {
-      const anchorTime = runningJob.startedAt || runningJob.createdAt;
-      const ageMs = Date.now() - anchorTime.getTime();
-
-      if (ageMs >= STALE_CLOSE_SYNC_MS) {
-        await prisma.backgroundJob.update({
-          where: { id: runningJob.id },
-          data: {
-            status: "FAILED",
-            error: `Marked stale after ${Math.round(ageMs / 60000)}m without completion`,
-            completedAt: new Date(),
-          },
-        });
-      } else {
-        return NextResponse.json(
-          { error: "A Close CRM sync is already running", jobId: runningJob.id },
-          { status: 409 }
-        );
-      }
+      return NextResponse.json(
+        { error: "A Close CRM sync is already running", jobId: runningJob.id },
+        { status: 409 }
+      );
     }
 
     const closeKeyResult = await resolveCloseApiKey();

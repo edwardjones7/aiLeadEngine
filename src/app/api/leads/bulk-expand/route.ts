@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { runCompanyExpansion } from "@/lib/services/bulk-operations";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 // Vercel serverless function timeout — expansion needs up to 10 min
 export const maxDuration = 60;
@@ -32,13 +33,8 @@ export async function POST(request: Request) {
 
     const { ids, icpId } = parsed.data;
 
-    // Check for already-running expansion job
-    const runningJob = await prisma.backgroundJob.findFirst({
-      where: {
-        type: "COMPANY_EXPANSION",
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
-    });
+    // Check for already-running expansion job (stale/orphaned jobs are auto-failed)
+    const runningJob = await findActiveJobReapingStale(["COMPANY_EXPANSION"]);
     if (runningJob) {
       return NextResponse.json(
         {

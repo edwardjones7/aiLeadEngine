@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { runBulkEnrichment } from "@/lib/services/bulk-operations";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 // Vercel serverless function timeout — bulk enrichment needs up to 10 min
 export const maxDuration = 60;
@@ -35,13 +36,8 @@ export async function POST(request: Request) {
 
     const { ids } = parsed.data;
 
-    // Check for already-running bulk enrich job
-    const runningJob = await prisma.backgroundJob.findFirst({
-      where: {
-        type: "BULK_ENRICH",
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
-    });
+    // Check for already-running bulk enrich job (stale/orphaned jobs are auto-failed)
+    const runningJob = await findActiveJobReapingStale(["BULK_ENRICH"]);
     if (runningJob) {
       return NextResponse.json(
         {

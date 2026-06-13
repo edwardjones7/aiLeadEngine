@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { executeDueOutboundSteps } from "@/lib/services/outbound-execution";
+import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 
 export const maxDuration = 60;
 
@@ -22,12 +23,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const existing = await prisma.backgroundJob.findFirst({
-      where: {
-        type: "OUTBOUND_EXECUTION",
-        status: { in: ["QUEUED", "RUNNING"] },
-      },
-    });
+    const existing = await findActiveJobReapingStale(["OUTBOUND_EXECUTION"]);
     if (existing) {
       return NextResponse.json(
         { error: "An outbound execution job is already running", jobId: existing.id },
