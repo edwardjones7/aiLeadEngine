@@ -5,7 +5,26 @@ import { preflight, withCors } from "@/lib/cors";
 
 export const runtime = "nodejs";
 
-const ALLOWED_TYPES = new Set(["pageview", "cta_click", "calendly_click", "form_submit"]);
+// pageview/cta/calendly/form land in `events`. `click` is element-level
+// ([data-track]). `heartbeat` is presence-only (powers "live now") and is NOT
+// written to `events` to avoid bloat.
+const ALLOWED_TYPES = new Set([
+  "pageview",
+  "cta_click",
+  "calendly_click",
+  "form_submit",
+  "click",
+  "heartbeat",
+]);
+
+// Drop automated traffic server-side so it never inflates the numbers. A
+// missing UA is almost always a script/bot (real browsers always send one).
+function isBotUserAgent(ua: string | null): boolean {
+  if (!ua) return true;
+  return /bot|crawl|spider|slurp|headless|phantom|puppeteer|playwright|lighthouse|gtmetrix|pingdom|prerender|curl|wget|python-requests|axios|go-http|node-fetch/i.test(
+    ua
+  );
+}
 
 export function OPTIONS(req: NextRequest) {
   return preflight(req);
@@ -26,22 +45,53 @@ export async function POST(req: NextRequest) {
     return withCors(req, new NextResponse(null, { status: 400 }));
   }
 
+  // Silently accept-and-drop bots (204 so the client doesn't retry or log).
+  if (isBotUserAgent(req.headers.get("user-agent"))) {
+    return withCors(req, new NextResponse(null, { status: 204 }));
+  }
+
   const referrer = body.referrer ? String(body.referrer).slice(0, 500) : null;
   const meta =
-    body.meta && typeof body.meta === "object" && !Array.isArray(body.meta) ? body.meta : null;
+    body.meta && typeof body.meta === "object" && !Array.isArray(body.meta)
+      ? (body.meta as Record<string, unknown>)
+      : null;
 
-  try {
-    await getSupabase().from("events").insert({
-      type,
-      path: path.slice(0, 300),
-      referrer,
-      session_id: sessionId.slice(0, 64),
-      ip_hash: hashIp(clientIp(req)),
-      country: clientCountry(req),
-      meta,
-    });
-  } catch {
-    // Analytics is best-effort — never fail the caller / leak an error.
+  const sid = sessionId.slice(0, 64);
+  const normalizedPath = path.slice(0, 300);
+  const country = clientCountry(req);
+  const vid = meta && typeof meta.vid === "string" ? meta.vid.slice(0, 64) : null;
+
+  const sb = getSupabase();
+
+  // Refresh live presence on any active signal (pageview or heartbeat).
+  if (type === "heartbeat" || type === "pageview") {
+    try {
+      await sb
+        .from("presence")
+        .upsert(
+          { session_id: sid, last_seen: new Date().toISOString(), path: normalizedPath, country, vid },
+          { onConflict: "session_id" }
+        );
+    } catch {
+      // best-effort
+    }
+  }
+
+  // Heartbeats are presence-only — everything else is a real event.
+  if (type !== "heartbeat") {
+    try {
+      await sb.from("events").insert({
+        type,
+        path: normalizedPath,
+        referrer,
+        session_id: sid,
+        ip_hash: hashIp(clientIp(req)),
+        country,
+        meta,
+      });
+    } catch {
+      // Analytics is best-effort — never fail the caller / leak an error.
+    }
   }
 
   return withCors(req, new NextResponse(null, { status: 204 }));

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
-import { getAnalytics, type Range } from "@/lib/analytics";
+import { getAnalytics, getLiveVisitors, type Range } from "@/lib/analytics";
 import { StatCard } from "@/components/shared/stat-card";
 import { AnalyticsChart } from "@/components/website/analytics-chart";
+import { LiveNow } from "@/components/website/live-now";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -35,6 +36,7 @@ const RANGES: { value: Range; label: string }[] = [
 
 const TYPE_LABELS: Record<string, { label: string; className: string }> = {
   pageview: { label: "Pageview", className: "bg-purple-100 text-purple-700 border-purple-200" },
+  click: { label: "Click", className: "bg-sky-100 text-sky-700 border-sky-200" },
   cta_click: { label: "CTA Click", className: "bg-blue-100 text-blue-700 border-blue-200" },
   calendly_click: { label: "Calendly", className: "bg-green-100 text-green-700 border-green-200" },
   form_submit: { label: "Form Submit", className: "bg-amber-100 text-amber-700 border-amber-200" },
@@ -57,7 +59,7 @@ export default async function WebAnalyticsPage({
   const sp = await searchParams;
   const range: Range = sp?.range === "30d" || sp?.range === "all" ? sp.range : "7d";
 
-  const a = await getAnalytics(range);
+  const [a, live] = await Promise.all([getAnalytics(range), getLiveVisitors()]);
   const { totals, funnel } = a;
 
   return (
@@ -100,6 +102,9 @@ export default async function WebAnalyticsPage({
           </CardContent>
         </Card>
       )}
+
+      {/* Live now */}
+      <LiveNow initial={live} />
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
@@ -162,8 +167,9 @@ export default async function WebAnalyticsPage({
       </Card>
 
       {/* Top tables */}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 lg:grid-cols-2">
         <TopTable title="Top Pages" rows={a.topPages.map((p) => ({ key: p.path, count: p.count }))} colName="Path" />
+        <TopTable title="Top Clicked Elements" rows={a.topClicks.map((c) => ({ key: c.name, count: c.count }))} colName="Element" />
         <TopTable title="Top Referrers" rows={a.topReferrers.map((r) => ({ key: r.referrer, count: r.count }))} colName="Source" />
         <TopTable title="Top Countries" rows={a.topCountries.map((c) => ({ key: c.country, count: c.count }))} colName="Country" />
       </div>
