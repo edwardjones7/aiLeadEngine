@@ -20,6 +20,8 @@ import {
   ArrowRightLeft,
   Inbox,
   AtSign,
+  Magnet,
+  ShoppingCart,
   LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -57,6 +59,8 @@ const mainNavItems: NavItem[] = [
 
 const websiteNavItems: NavItem[] = [
   { label: "Inbox", href: "/inbox", icon: Inbox },
+  { label: "Funnel Leads", href: "/funnel", icon: Magnet },
+  { label: "Purchases", href: "/purchases", icon: ShoppingCart },
   { label: "Subscribers", href: "/subscribers", icon: AtSign },
   { label: "Web Analytics", href: "/web-analytics", icon: BarChart3 },
 ];
