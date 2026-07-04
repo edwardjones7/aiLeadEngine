@@ -1,12 +1,25 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Barlow, Fraunces, JetBrains_Mono } from "next/font/google";
 import { Toaster } from "react-hot-toast";
 import { SessionProvider } from "next-auth/react";
 import "./globals.css";
 
-const inter = Inter({
+const barlow = Barlow({
   subsets: ["latin"],
-  variable: "--font-inter",
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-barlow",
+});
+
+const fraunces = Fraunces({
+  subsets: ["latin"],
+  style: ["normal", "italic"],
+  variable: "--font-fraunces",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-jetbrains-mono",
 });
 
 export const metadata: Metadata = {
@@ -21,7 +34,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${inter.variable} font-sans antialiased bg-white`}>
+      <body
+        className={`${barlow.variable} ${fraunces.variable} ${jetbrainsMono.variable} font-sans antialiased bg-background`}
+      >
         <SessionProvider>
           {children}
           <Toaster
@@ -29,9 +44,9 @@ export default function RootLayout({
             toastOptions={{
               duration: 4000,
               style: {
-                background: "#fff",
-                color: "#111827",
-                border: "1px solid #e5e7eb",
+                background: "#0d0916",
+                color: "#f5f3fa",
+                border: "1px solid #2a2140",
               },
             }}
           />

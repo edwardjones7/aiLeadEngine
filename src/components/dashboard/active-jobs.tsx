@@ -394,7 +394,7 @@ export function ActiveJobs() {
           return (
             <div
               key={job.id}
-              className="rounded-lg border border-gray-200 bg-white p-4"
+              className="rounded-lg border border-gray-200 bg-surface p-4"
             >
               {/* Header row */}
               <div className="flex items-center justify-between">

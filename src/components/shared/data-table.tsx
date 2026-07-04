@@ -88,7 +88,7 @@ export function DataTable<T extends Record<string, unknown>>({
   );
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
+    <div className="rounded-xl border border-gray-200 bg-surface shadow-sm">
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">

@@ -179,7 +179,7 @@ export default async function SequenceDetailPage({
                   className={`flex h-10 w-10 items-center justify-center rounded-full border-2 ${
                     step.sentAt
                       ? "border-blue-200 bg-blue-50"
-                      : "border-gray-200 bg-white"
+                      : "border-gray-200 bg-surface"
                   }`}
                 >
                   <span className="text-sm font-semibold text-gray-500">

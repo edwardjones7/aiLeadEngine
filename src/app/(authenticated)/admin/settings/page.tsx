@@ -349,7 +349,7 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   updateSetting("apifyDiscoveryEnabled", e.target.value)
                 }
-                className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+                className="h-9 w-full rounded-md border border-gray-200 bg-surface px-3 text-sm"
               >
                 <option value="false">Disabled</option>
                 <option value="true">Enabled</option>
@@ -381,7 +381,7 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   updateSetting("apifyEnrichmentEnabled", e.target.value)
                 }
-                className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+                className="h-9 w-full rounded-md border border-gray-200 bg-surface px-3 text-sm"
               >
                 <option value="false">Disabled</option>
                 <option value="true">Enabled</option>

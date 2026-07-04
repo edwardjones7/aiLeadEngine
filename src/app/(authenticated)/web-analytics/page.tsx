@@ -71,7 +71,7 @@ export default async function WebAnalyticsPage({
           <h1 className="text-2xl font-bold text-gray-900">Web Analytics</h1>
           <p className="text-sm text-gray-500">Traffic and conversions on elenos.ai</p>
         </div>
-        <div className="ml-auto flex items-center gap-1 rounded-lg border border-gray-200 bg-white p-1">
+        <div className="ml-auto flex items-center gap-1 rounded-lg border border-gray-200 bg-surface p-1">
           {RANGES.map((r) => (
             <Link
               key={r.value}

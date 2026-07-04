@@ -14,7 +14,7 @@ interface AppShellProps {
 
 export function AppShell({ children, user }: AppShellProps) {
   return (
-    <div className="min-h-screen bg-white">
+    <div className="min-h-screen bg-surface">
       <Sidebar user={user} />
       <div className="pl-64">
         <main className="px-8 py-6">{children}</main>

@@ -101,18 +101,17 @@ export function Sidebar({ user }: SidebarProps) {
 
   return (
     <TooltipProvider delayDuration={0}>
-      <aside className="fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-gray-200 bg-white">
+      <aside className="fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-gray-200 bg-surface">
         {/* Logo */}
         <div className="flex h-16 items-center gap-2 px-6">
           <Image
-            src="/logo.png"
+            src="/wordmark-white.png"
             alt="Elenos"
-            width={32}
-            height={32}
-            className="h-8 w-8 rounded-lg"
+            width={96}
+            height={24}
+            className="h-5 w-auto"
             priority
           />
-          <span className="text-lg font-bold text-gray-900">Elenos</span>
         </div>
 
         {/* Navigation */}

@@ -61,14 +61,13 @@ export default function LoginPage() {
         {/* Logo */}
         <div className="mb-8 flex flex-col items-center">
           <Image
-            src="/logo.png"
+            src="/wordmark-white.png"
             alt="Elenos"
-            width={48}
-            height={48}
-            className="h-12 w-12 rounded-xl shadow-sm"
+            width={140}
+            height={34}
+            className="h-8 w-auto"
             priority
           />
-          <h1 className="mt-4 text-2xl font-bold text-gray-900">Elenos</h1>
           <p className="mt-1 text-sm text-gray-500">
             Sign in to your lead engine
           </p>

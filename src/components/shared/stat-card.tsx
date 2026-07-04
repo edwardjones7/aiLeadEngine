@@ -15,7 +15,7 @@ interface StatCardProps {
 
 export function StatCard({ label, value, trend, subtitle, icon: Icon }: StatCardProps) {
   return (
-    <Card className="border-gray-200 bg-white shadow-sm">
+    <Card className="border-gray-200 bg-surface shadow-sm">
       <CardContent className="p-6">
         <div className="flex items-start justify-between">
           <div className="space-y-2">

@@ -62,7 +62,7 @@ export default async function SubscribersPage() {
           {!error && items.length > 0 && (
             <a
               href="/api/subscribers/export"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-surface px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
               <Download className="h-3.5 w-3.5" />
               Export CSV

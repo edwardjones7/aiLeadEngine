@@ -533,7 +533,7 @@ export function PipelineControl({
             </div>
 
             {/* Apify Discovery Actor */}
-            <div className="rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="rounded-lg border border-gray-200 bg-surface p-2.5">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="flex items-center gap-2">
@@ -730,7 +730,7 @@ export function PipelineControl({
             </div>
 
             {/* Website Scraping */}
-            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-surface p-2.5">
               <div>
                 <div className="flex items-center gap-2">
                   <FileText className="h-4 w-4 text-purple-600" />
@@ -750,7 +750,7 @@ export function PipelineControl({
             </div>
 
             {/* Social Intelligence */}
-            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-surface p-2.5">
               <div>
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-sky-600" />
@@ -772,7 +772,7 @@ export function PipelineControl({
             </div>
 
             {/* Apify Enrichment Source */}
-            <div className="rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="rounded-lg border border-gray-200 bg-surface p-2.5">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="flex items-center gap-2">
@@ -880,7 +880,7 @@ export function PipelineControl({
             <Separator />
 
             {/* Auto-save toggle */}
-            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-surface p-2.5">
               <div>
                 <Label className="text-xs font-medium text-gray-700">
                   Auto-save Pipeline Defaults
@@ -939,7 +939,7 @@ export function PipelineControl({
           </CardHeader>
           <CardContent className="space-y-2.5">
             {/* Company Expansion */}
-            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-surface p-2.5">
               <div>
                 <Label className="text-xs font-medium text-gray-700">
                   Company Expansion
@@ -973,7 +973,7 @@ export function PipelineControl({
             )}
 
             {/* Close CRM Sync */}
-            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-2.5">
+            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-surface p-2.5">
               <div>
                 <Label className="text-xs font-medium text-gray-700">
                   Close CRM Sync

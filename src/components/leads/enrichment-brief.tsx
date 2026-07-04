@@ -41,7 +41,7 @@ interface SectionCardProps {
 
 function SectionCard({ icon: Icon, title, children, className }: SectionCardProps) {
   return (
-    <Card className={cn("border-gray-200 bg-white shadow-sm", className)}>
+    <Card className={cn("border-gray-200 bg-surface shadow-sm", className)}>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-semibold text-gray-900">
           <Icon className="h-4 w-4 text-gray-400" />

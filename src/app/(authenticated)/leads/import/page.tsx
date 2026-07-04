@@ -308,7 +308,7 @@ export default function LeadsImportPage() {
                           [field]: e.target.value,
                         }))
                       }
-                      className="w-full rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      className="w-full rounded-md border border-gray-200 bg-surface px-3 py-1.5 text-sm text-gray-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
                     >
                       <option value="">-- Select column --</option>
                       {headers.map((h) => (

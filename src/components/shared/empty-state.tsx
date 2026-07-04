@@ -13,7 +13,7 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon: Icon, title, description, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-white px-6 py-16">
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-surface px-6 py-16">
       <div className="rounded-full bg-gray-50 p-4">
         <Icon className="h-8 w-8 text-gray-400" />
       </div>

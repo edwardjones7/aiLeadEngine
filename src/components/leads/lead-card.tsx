@@ -39,7 +39,7 @@ export function LeadCard({
   return (
     <Card
       className={cn(
-        "border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md",
+        "border-gray-200 bg-surface shadow-sm transition-shadow hover:shadow-md",
         className
       )}
     >

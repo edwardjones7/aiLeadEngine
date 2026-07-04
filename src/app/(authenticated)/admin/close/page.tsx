@@ -422,7 +422,7 @@ export default function AdminClosePage() {
             <select
               value={syncTargetSmartViewId}
               onChange={(e) => setSyncTargetSmartViewId(e.target.value)}
-              className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+              className="h-9 w-full rounded-md border border-gray-200 bg-surface px-3 text-sm"
             >
               <option value="">-- No default view --</option>
               {data?.smartViews?.map((view) => (
@@ -612,7 +612,7 @@ export default function AdminClosePage() {
                         [closeStatus.id]: e.target.value,
                       }))
                     }
-                    className="h-9 rounded-md border border-gray-200 bg-white px-3 text-sm"
+                    className="h-9 rounded-md border border-gray-200 bg-surface px-3 text-sm"
                   >
                     <option value="">-- No mapping --</option>
                     {LEAD_STATUSES.map((s) => (
