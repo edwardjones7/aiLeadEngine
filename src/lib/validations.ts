@@ -397,3 +397,54 @@ export const settingsSchema = z.object({
 });
 
 export type SettingsInput = z.infer<typeof settingsSchema>;
+
+// ============================================================
+// Outreach Prospect Schemas (manual outreach tracker)
+// ============================================================
+
+const prospectDateString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD")
+  .nullable()
+  .optional();
+
+const prospectString = (max: number) =>
+  z.string().trim().max(max).nullable().optional();
+
+const prospectFields = {
+  status: z.string().trim().max(50).optional(),
+  businessName: z.string().trim().max(200).optional(),
+  ownerContact: prospectString(120),
+  phone: prospectString(60),
+  email: prospectString(200),
+  websiteUrl: prospectString(400),
+  city: prospectString(120),
+  state: prospectString(60),
+  vertical: prospectString(120),
+  painSignal: prospectString(300),
+  signalSource: prospectString(120),
+  priority: prospectString(20),
+  prospectNotes: prospectString(5000),
+  touchCount: z.number().int().min(0).max(1000).nullable().optional(),
+  firstTouch: prospectDateString,
+  lastTouch: prospectDateString,
+  channel: prospectString(60),
+  outcome: prospectString(120),
+  objection: prospectString(200),
+  stage: prospectString(120),
+  nextStep: prospectString(200),
+  nextStepDate: prospectDateString,
+  activityNotes: prospectString(5000),
+};
+
+export const prospectCreateSchema = z.object(prospectFields);
+
+export const prospectUpdateSchema = z
+  .object(prospectFields)
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "At least one field must be provided",
+  });
+
+export type ProspectCreateInput = z.infer<typeof prospectCreateSchema>;
+export type ProspectUpdateInput = z.infer<typeof prospectUpdateSchema>;

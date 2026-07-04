@@ -429,3 +429,41 @@ model SystemSetting {
 
   @@map("system_settings")
 }
+
+// ============================================================
+// MANUAL OUTREACH PROSPECTS (imported from Elenos Outreach.xlsx)
+// ============================================================
+
+model Prospect {
+  id            String    @id @default(cuid())
+  sortOrder     Int       // spreadsheet row order; new rows append at max+1
+  status        String    @default("New") // New | Booked | Dead (free string)
+  businessName  String
+  ownerContact  String?
+  phone         String?
+  email         String?
+  websiteUrl    String?
+  city          String?
+  state         String?
+  vertical      String?
+  painSignal    String?
+  signalSource  String?
+  priority      String?   // A | B | C
+  prospectNotes String?
+  touchCount    Int?
+  firstTouch    DateTime?
+  lastTouch     DateTime?
+  channel       String?
+  outcome       String?
+  objection     String?
+  stage         String?
+  nextStep      String?
+  nextStepDate  DateTime?
+  activityNotes String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([sortOrder])
+  @@index([status])
+  @@map("prospects")
+}

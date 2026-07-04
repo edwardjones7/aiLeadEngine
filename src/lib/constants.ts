@@ -264,3 +264,29 @@ export const DEFAULT_CLOSE_TAGS = [
 export const DEFAULT_PAGE_SIZE = 25;
 export const MAX_PAGE_SIZE = 100;
 export const MAX_BULK_OPERATIONS = 50;
+
+// ============================================================
+// Outreach Prospects (manual outreach tracker)
+// ============================================================
+
+export const PROSPECT_STATUS_OPTIONS = ["New", "Booked", "Dead"] as const;
+export const PROSPECT_PRIORITY_OPTIONS = ["A", "B", "C"] as const;
+export const PROSPECT_CHANNEL_OPTIONS = [
+  "Call", "Text", "Text/Call", "DM", "WhatsApp", "Call/Email",
+] as const;
+export const PROSPECT_OUTCOME_OPTIONS = [
+  "No answer", "Voicemail left", "Gatekeeper", "Spoke to owner",
+  "Sent text, awaiting reply", "Not interested", "Booked call", "Dead",
+] as const;
+
+export const PROSPECT_STATUS_BADGE: Record<string, string> = {
+  New: "bg-blue-50 text-blue-600 border-blue-200",
+  Booked: "bg-green-100 text-green-700 border-green-200",
+  Dead: "bg-gray-100 text-gray-500 border-gray-200",
+};
+
+export const PROSPECT_PRIORITY_BADGE: Record<string, string> = {
+  A: "bg-green-100 text-green-700 border-green-200",
+  B: "bg-amber-100 text-amber-700 border-amber-200",
+  C: "bg-gray-100 text-gray-500 border-gray-200",
+};

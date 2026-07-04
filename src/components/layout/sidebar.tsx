@@ -21,6 +21,7 @@ import {
   Inbox,
   AtSign,
   Magnet,
+  PhoneOutgoing,
   ShoppingCart,
   LogOut,
 } from "lucide-react";
@@ -53,6 +54,7 @@ const mainNavItems: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Pipeline", href: "/admin/pipeline", icon: Rocket },
   { label: "Leads", href: "/leads", icon: Users },
+  { label: "Outreach", href: "/outreach", icon: PhoneOutgoing },
   { label: "Sequences", href: "/sequences", icon: Mail },
   { label: "Replies", href: "/replies", icon: MessageSquare },
 ];
