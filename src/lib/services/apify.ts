@@ -249,15 +249,35 @@ async function apifyRequest<T>(
 
   const method = options.method || "GET";
   const url = `${APIFY_API_BASE}${path}${toQueryString(options.query)}`;
-  const response = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${tokenResult.apiToken}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
+
+  // Never hang forever on a silently dropped connection — a stalled response
+  // here wedges the whole discovery pipeline. Long-polls (waitForFinish) get
+  // their poll window plus headroom; everything else gets 60s.
+  const waitForFinishSecs = Number(options.query?.waitForFinish);
+  const timeoutMs =
+    (Number.isFinite(waitForFinishSecs) ? waitForFinishSecs : 0) * 1000 + 60_000;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${tokenResult.apiToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new ApifyApiError(
+        `Apify API request timed out after ${Math.round(timeoutMs / 1000)}s: ${method} ${path}`,
+        408
+      );
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     let body: unknown;
@@ -492,10 +512,12 @@ export async function runApifyAgent<TItem = Record<string, unknown>>(
     return { run, datasetItems: [] };
   }
 
+  // Google Maps / Ad Library scrapes can legitimately run past 5 minutes —
+  // give them 10 before declaring the run stuck.
   const finalRun = TERMINAL_RUN_STATUSES.has(run.status)
     ? run
     : await waitForApifyRunToFinish(run.id, {
-        timeoutMs: 5 * 60 * 1000,
+        timeoutMs: 10 * 60 * 1000,
       });
 
   await trackApifyRunUsage(finalRun);

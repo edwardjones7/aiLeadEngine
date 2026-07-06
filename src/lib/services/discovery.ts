@@ -1909,6 +1909,7 @@ export async function runDiscoveryPipeline(
               progress,
               `Apify ${agentLabel} ${actorRef} run ${apifyResult.run.id} returned ${apifyResult.datasetItems.length} dataset items (status: ${apifyResult.run.status})`
             );
+            await updateJobProgress(jobId, progress);
 
             const ingested = await createLeadsFromApifyDatasetItems(
               apifyResult.datasetItems,
