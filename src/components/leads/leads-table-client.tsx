@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
 import { PushToOutreachButton } from "./push-to-outreach-button";
+import { TierBadge } from "./tier-badge";
 
 // ============================================================
 // Types
@@ -31,6 +32,7 @@ export interface SerializedLead {
   closeLeadId?: string | null;
   closeSyncedAt?: string | null;
   outreachPushed?: boolean;
+  tier?: string | null;
   createdAt: string;
 }
 
@@ -235,13 +237,16 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
                       {lead.title || "---"}
                     </td>
                     <td className="px-4 py-3">
-                      {lead.icpScore != null ? (
-                        <span className="font-medium text-gray-900">
-                          {Math.round(lead.icpScore)}
-                        </span>
-                      ) : (
-                        <span className="text-gray-400">---</span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        <TierBadge tier={lead.tier} />
+                        {lead.icpScore != null ? (
+                          <span className="font-medium text-gray-900">
+                            {Math.round(lead.icpScore)}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">---</span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1">

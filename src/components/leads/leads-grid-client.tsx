@@ -16,6 +16,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
 import { PushToOutreachButton } from "./push-to-outreach-button";
+import { TierBadge } from "./tier-badge";
 import type { SerializedLead, FilterParams } from "./leads-table-client";
 
 interface LeadsGridClientProps {
@@ -184,6 +185,7 @@ export function LeadsGridClient({ leads, totalCount, filterParams }: LeadsGridCl
                         </p>
                       </div>
                       <div className="ml-3 flex items-center gap-1.5">
+                        <TierBadge tier={lead.tier} />
                         {getTimingIcon(lead.timingScore)}
                         {lead.icpScore != null && (
                           <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">

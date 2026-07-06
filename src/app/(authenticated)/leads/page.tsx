@@ -202,6 +202,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     closeLeadId: l.closeLeadId,
     closeSyncedAt: l.closeSyncedAt?.toISOString() || null,
     outreachPushed: outreachPushedIds.has(l.id),
+    tier: l.tier,
     createdAt: l.createdAt.toISOString(),
   }));
 

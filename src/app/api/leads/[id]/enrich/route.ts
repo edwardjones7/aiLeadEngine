@@ -47,9 +47,9 @@ Phone: ${lead.phone || "Unknown"}
 RESEARCH DATA:
 ${researchDocument}
 
-IDENTITY CHECK (do this FIRST): verify the research data describes ONE business that matches this lead — anchor the match on the domain, location, or phone above. If the results mix multiple distinct businesses sharing a similar name and you cannot confidently isolate which one is this lead, respond with ONLY {"identityAmbiguous": true, "identityReason": "<one sentence>"} and nothing else. Do NOT write briefs that blend or hedge across multiple businesses — an ambiguous profile is worse than none.
+IDENTITY GUIDANCE: Anchor on the business NAME, LOCATION, and PHONE above. The research may mix in other businesses with similar names — use ONLY the data that matches this lead and silently ignore the rest. The lead's "domain" may turn out to be a directory, listing, or placeholder page (Facebook, Yelp, MapQuest, yellowpages, a business-directory platform, a site-builder page) rather than the business's own website — that is NOT a mismatch or a bad sign; it means the business has NO real website of its own, which is a core pain signal — call it out in the pain-relevant fields and the recommended angle. NEVER refuse, skip, or return empty output: always produce your best-effort profile from whatever matches this lead, and note anything you could not verify inside companyBrief instead of omitting the brief.
 
-Otherwise, provide a JSON response with these fields:
+Provide a JSON response with these fields:
 - ownerFirstName: The owner/principal/founder's FIRST name. HUNT HARD for this across EVERY source in the research data before giving up: website About/Team page content; "owned by" / "founded by" / "owner: X" phrasing anywhere; Google review text and owner responses (reviews often say "Mike and his crew..." and owner replies are often signed with a name); BBB profiles (principal/contact listings); LinkedIn results; Facebook page intro/about text; local news mentions; a family name in the business name confirmed elsewhere. Report a name ONLY if it appears in the data — NEVER guess or invent one. Use null if genuinely absent.
 - ownerLastName: The owner's LAST name under the same rule, else null. If only a first name appears, return it with ownerLastName null.
 - contactEmail: A contact email address that appears verbatim in the research data (the owner's, or a business info@/contact@ address). Must be a real email string found in the data. Use null if none is present. NEVER guess or construct an email.
@@ -224,32 +224,19 @@ export async function POST(
       researchDocument
     );
 
-    // Identity ambiguity: research matched multiple distinct businesses with
-    // the same name. Restore the prior status and surface the reason so the
-    // user can decide (fix the lead's location/domain, or reject it).
+    // Manual re-enrich is always best-effort — the prompt forbids refusing,
+    // but if the model still emits the ambiguity flag, keep whatever briefs
+    // it produced and surface the caveat inside the company brief instead
+    // of skipping (a skip just means the user researches by hand).
     if (enrichment.identityAmbiguous === true) {
-      const identityReason =
-        sanitizeEnrichmentText(enrichment.identityReason) ||
-        "Research matched multiple distinct businesses sharing this name; the lead's business could not be isolated.";
-      await prisma.lead.update({
-        where: { id },
-        data: { status: previousStatus },
-      });
-      await prisma.activity.create({
-        data: {
-          leadId: id,
-          userId: session.user.id,
-          type: "LEAD_ENRICHED",
-          title: "Enrichment skipped: ambiguous identity",
-          description: identityReason.slice(0, 500),
-        },
-      });
-      return NextResponse.json(
-        {
-          error: `Enrichment skipped — ambiguous identity: ${identityReason} Add a location, website, or phone number to the lead, or reject it.`,
-        },
-        { status: 422 }
-      );
+      const identityReason = sanitizeEnrichmentText(enrichment.identityReason);
+      const brief = sanitizeEnrichmentText(enrichment.companyBrief);
+      enrichment.companyBrief = [
+        identityReason ? `[Verify identity: ${identityReason}]` : null,
+        brief,
+      ]
+        .filter(Boolean)
+        .join(" ");
     }
 
     // Backfill the owner's name + email if the research surfaced them.
