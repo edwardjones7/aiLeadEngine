@@ -305,7 +305,7 @@ Run these checks before class/demo:
 7. Optional: Close sync + webhook ingestion works.
 8. Optional: Cron routes execute without auth errors.
 
-## 13. Safe Sharing Rules for Students
+## 14. Safe Sharing Rules for Students
 
 1. Never commit `.env` or `.env.local`.
 2. Never paste full API keys in chats/screenshots.
@@ -316,7 +316,7 @@ Run these checks before class/demo:
 - `node_modules`
 - `.vercel`
 
-## 14. Quick Troubleshooting
+## 15. Quick Troubleshooting
 
 | Symptom | Most likely cause | Fix |
 |---|---|---|

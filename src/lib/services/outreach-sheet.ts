@@ -138,6 +138,14 @@ function priorityFromScore(icpScore: number | null): string {
   return "C";
 }
 
+/** Manual A/B/C tier set on the lead wins; otherwise derive from ICP score. */
+export function outreachPriority(lead: Lead): string {
+  if (lead.tier === "A" || lead.tier === "B" || lead.tier === "C") {
+    return lead.tier;
+  }
+  return priorityFromScore(lead.icpScore);
+}
+
 function websiteUrl(domain: string | null): string {
   if (!domain) return "";
   return /^https?:\/\//i.test(domain) ? domain : `https://${domain}`;
@@ -171,25 +179,50 @@ function ownerContact(lead: Lead): string {
 // Row building + push
 // ============================================================
 
-export function buildOutreachRow(lead: Lead): (string | number)[] {
+/**
+ * Named prospect fields shared by the Google Sheet row and the in-app
+ * Outreach (Prospect) table, so a push lands identically in both.
+ */
+export function buildProspectData(lead: Lead) {
   const { city, state } = parseCityState(lead.companyLocation);
   const pain = pickTopPainSignal(lead);
 
+  return {
+    status: "New",
+    businessName: lead.companyName,
+    ownerContact: ownerContact(lead) || null,
+    phone: lead.phone || null,
+    email: lead.email || null,
+    websiteUrl: websiteUrl(lead.companyDomain) || null,
+    city: city || null,
+    state: state || null,
+    vertical: lead.industry || null,
+    painSignal: pain.signal || null,
+    signalSource: pain.source || formatSource(lead.source) || null,
+    priority: outreachPriority(lead),
+    prospectNotes: buildProspectNotes(lead) || null,
+    touchCount: 0,
+  };
+}
+
+export function buildOutreachRow(lead: Lead): (string | number)[] {
+  const p = buildProspectData(lead);
+
   return [
-    "New", // Status
-    lead.companyName, // Business Name
-    ownerContact(lead), // Owner/Contact
-    lead.phone || "", // Phone
-    lead.email || "", // Email
-    websiteUrl(lead.companyDomain), // Website URL
-    city, // City
-    state, // State
-    lead.industry || "", // Vertical
-    pain.signal, // Pain Signal
-    pain.source || formatSource(lead.source), // Signal Source
-    priorityFromScore(lead.icpScore), // Priority
-    buildProspectNotes(lead), // Prospect Notes
-    0, // Touch #
+    p.status, // Status
+    p.businessName, // Business Name
+    p.ownerContact || "", // Owner/Contact
+    p.phone || "", // Phone
+    p.email || "", // Email
+    p.websiteUrl || "", // Website URL
+    p.city || "", // City
+    p.state || "", // State
+    p.vertical || "", // Vertical
+    p.painSignal || "", // Pain Signal
+    p.signalSource || "", // Signal Source
+    p.priority, // Priority
+    p.prospectNotes || "", // Prospect Notes
+    p.touchCount, // Touch #
     "", // First Touch
     "", // Last Touch
     "", // Channel

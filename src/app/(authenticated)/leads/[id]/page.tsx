@@ -34,6 +34,7 @@ import { Separator } from "@/components/ui/separator";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { EditLeadDialog } from "@/components/leads/edit-lead-dialog";
 import { PushToOutreachButton } from "@/components/leads/push-to-outreach-button";
+import { TierSelect } from "@/components/leads/tier-select";
 import { OUTREACH_PUSH_ACTIVITY_TYPE } from "@/lib/services/outreach-sheet";
 
 interface LeadDetailPageProps {
@@ -161,6 +162,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               {statusDef?.label || lead.status}
             </Badge>
             {getTimingBadge(lead.timingScore)}
+            <TierSelect leadId={lead.id} tier={lead.tier} />
           </div>
           <div className="mt-2 flex items-center gap-4 text-sm text-gray-500">
             {lead.title && (

@@ -73,6 +73,7 @@ model Lead {
   painSignals         String?  // JSON string
   timingScore         String?  // "hot", "warm", "nurture"
   timingReasoning     String?
+  tier                String?  // "A" | "B" | "C" — manual priority tier; overrides the score-derived Priority on outreach push
 
   // Enrichment
   companyBrief        String?

@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   OUTREACH_PUSH_ACTIVITY_TYPE,
+  buildProspectData,
   loadOutreachSheetConfig,
   pushLeadToOutreachSheet,
 } from "@/lib/services/outreach-sheet";
@@ -69,6 +70,23 @@ export async function POST(
         { error: result.error || "Failed to push lead to outreach sheet" },
         { status: 502 }
       );
+    }
+
+    // Mirror the same row into the in-app Outreach table so the two views
+    // stay correlated. The sheet push is authoritative — a mirror failure
+    // logs but doesn't fail the request.
+    try {
+      const maxSort = await prisma.prospect.aggregate({
+        _max: { sortOrder: true },
+      });
+      await prisma.prospect.create({
+        data: {
+          sortOrder: (maxSort._max.sortOrder ?? 0) + 1,
+          ...buildProspectData(lead),
+        },
+      });
+    } catch (mirrorError) {
+      console.error("Failed to mirror lead into Outreach table:", mirrorError);
     }
 
     await prisma.activity.create({
