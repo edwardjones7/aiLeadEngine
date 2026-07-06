@@ -74,6 +74,7 @@ model Lead {
   timingScore         String?  // "hot", "warm", "nurture"
   timingReasoning     String?
   tier                String?  // "A" | "B" | "C" — manual priority tier; overrides the score-derived Priority on outreach push
+  offer               String?  // "WEBSITE" | "OTHER" — what we'd pitch this lead
 
   // Enrichment
   companyBrief        String?

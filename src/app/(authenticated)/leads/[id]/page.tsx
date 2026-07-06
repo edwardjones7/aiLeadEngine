@@ -36,6 +36,7 @@ import { PushToOutreachButton } from "@/components/leads/push-to-outreach-button
 import { ReEnrichButton } from "@/components/leads/re-enrich-button";
 import { LeadNotes } from "@/components/leads/lead-notes";
 import { TierSelect } from "@/components/leads/tier-select";
+import { OfferSelect } from "@/components/leads/offer-select";
 import { OUTREACH_PUSH_ACTIVITY_TYPE } from "@/lib/services/outreach-sheet";
 
 interface LeadDetailPageProps {
@@ -163,7 +164,10 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               {statusDef?.label || lead.status}
             </Badge>
             {getTimingBadge(lead.timingScore)}
-            <TierSelect leadId={lead.id} tier={lead.tier} />
+            <div className="flex flex-col items-start gap-1.5 self-center">
+              <TierSelect leadId={lead.id} tier={lead.tier} />
+              <OfferSelect leadId={lead.id} offer={lead.offer} />
+            </div>
           </div>
           <div className="mt-2 flex items-center gap-4 text-sm text-gray-500">
             {lead.title && (

@@ -146,6 +146,7 @@ export const leadUpdateSchema = z.object({
   companyDescription: z.string().max(2000).optional().or(z.literal("")),
   notes: z.string().max(2000).optional().or(z.literal("")),
   tier: z.enum(["A", "B", "C"]).nullable().optional(),
+  offer: z.enum(["WEBSITE", "OTHER"]).nullable().optional(),
   status: z
     .enum([
       "DISCOVERED",
