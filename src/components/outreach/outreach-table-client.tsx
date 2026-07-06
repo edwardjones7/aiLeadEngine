@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { Plus, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Search, Trash2, UnfoldVertical } from "lucide-react";
 import toast from "react-hot-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,11 @@ import {
 
 type ProspectRow = SerializedProspect;
 
-type EditableKey = Exclude<keyof ProspectRow, "id" | "sortOrder">;
+type EditableKey = Exclude<keyof ProspectRow, "id" | "sortOrder" | "rowHeight">;
+
+const DEFAULT_ROW_HEIGHT = 29;
+const MIN_ROW_HEIGHT = 24;
+const MAX_ROW_HEIGHT = 600;
 
 type ColumnType = "text" | "select" | "date" | "number" | "longtext";
 
@@ -78,7 +82,34 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
   const [editing, setEditing] = useState<{ rowId: string; colKey: EditableKey } | null>(null);
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    rowId: string;
+  } | null>(null);
   const skipBlurRef = useRef(false);
+  const resizeRef = useRef<{
+    rowId: string;
+    startY: number;
+    startHeight: number;
+  } | null>(null);
+
+  // Close the context menu on any click, scroll, or Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -218,6 +249,67 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
     }
   }
 
+  async function persistRowHeight(rowId: string, height: number | null) {
+    try {
+      const res = await fetch(`/api/prospects/${rowId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rowHeight: height }),
+      });
+      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+    } catch (error) {
+      console.error("Failed to save row height:", error);
+      toast.error("Couldn't save row height");
+    }
+  }
+
+  /** Excel-style row resize: drag the bottom edge of the row-number gutter. */
+  function startRowResize(e: React.PointerEvent, row: ProspectRow) {
+    e.preventDefault();
+    e.stopPropagation();
+    resizeRef.current = {
+      rowId: row.id,
+      startY: e.clientY,
+      startHeight: row.rowHeight ?? DEFAULT_ROW_HEIGHT,
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const st = resizeRef.current;
+      if (!st) return;
+      const next = Math.min(
+        MAX_ROW_HEIGHT,
+        Math.max(MIN_ROW_HEIGHT, Math.round(st.startHeight + ev.clientY - st.startY))
+      );
+      setRows((rs) =>
+        rs.map((r) => (r.id === st.rowId ? { ...r, rowHeight: next } : r))
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      const st = resizeRef.current;
+      resizeRef.current = null;
+      if (!st) return;
+      // Read the final height from state and persist it
+      setRows((rs) => {
+        const r = rs.find((x) => x.id === st.rowId);
+        if (r && (r.rowHeight ?? DEFAULT_ROW_HEIGHT) !== st.startHeight) {
+          void persistRowHeight(st.rowId, r.rowHeight ?? null);
+        }
+        return rs;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  function resetRowHeight(rowId: string) {
+    setRows((rs) =>
+      rs.map((r) => (r.id === rowId ? { ...r, rowHeight: null } : r))
+    );
+    void persistRowHeight(rowId, null);
+  }
+
   async function deleteProspect(row: ProspectRow) {
     const label = row.businessName || "this prospect";
     if (!window.confirm(`Delete ${label}? This can't be undone.`)) return;
@@ -305,6 +397,20 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
       );
     }
     if (!value) return <span className="text-gray-300">—</span>;
+
+    // Custom row height: wrap and clip like a resized Excel row
+    if (row.rowHeight != null) {
+      return (
+        <span
+          className="block max-w-[280px] overflow-hidden whitespace-pre-wrap break-words"
+          style={{ maxHeight: Math.max(row.rowHeight - 10, 14) }}
+          title={value}
+        >
+          {value}
+        </span>
+      );
+    }
+
     if (col.type === "longtext" || col.key === "painSignal") {
       return (
         <span className="block max-w-[280px] truncate" title={value}>
@@ -363,9 +469,22 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
           </thead>
           <tbody>
             {filteredRows.map((row, idx) => (
-              <tr key={row.id} className="group hover:bg-gray-50/60">
-                <td className="sticky left-0 z-10 border-b border-r border-gray-200 bg-background px-2 py-1 text-right font-mono text-[10px] text-gray-400">
+              <tr
+                key={row.id}
+                className="group hover:bg-gray-50/60"
+                style={{ height: row.rowHeight ?? undefined }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({ x: e.clientX, y: e.clientY, rowId: row.id });
+                }}
+              >
+                <td className="sticky left-0 z-10 select-none border-b border-r border-gray-200 bg-background px-2 py-1 text-right font-mono text-[10px] text-gray-400">
                   {idx + 1}
+                  <div
+                    onPointerDown={(e) => startRowResize(e, row)}
+                    className="absolute inset-x-0 -bottom-1 h-2 cursor-row-resize touch-none"
+                    title="Drag to resize row"
+                  />
                 </td>
                 {COLUMNS.map((col) => {
                   const isEditing =
@@ -414,8 +533,52 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
       </div>
 
       <p className="text-[11px] text-gray-400">
-        Click any cell to edit · Enter commits &amp; moves down · Tab moves right · Esc cancels · Changes save automatically
+        Click any cell to edit · Enter commits &amp; moves down · Tab moves right · Esc cancels · Right-click a row for actions · Drag a row number&apos;s bottom edge to resize · Changes save automatically
       </p>
+
+      {/* Right-click context menu */}
+      {contextMenu &&
+        (() => {
+          const row = rows.find((r) => r.id === contextMenu.rowId);
+          if (!row) return null;
+          return (
+            <div
+              className="fixed z-50 w-52 overflow-hidden rounded-md border border-gray-200 bg-white py-1 text-sm shadow-xl"
+              style={{
+                left: Math.min(contextMenu.x, window.innerWidth - 220),
+                top: Math.min(contextMenu.y, window.innerHeight - 110),
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <div className="border-b border-gray-100 px-3 py-1.5 text-xs font-medium text-gray-400 truncate">
+                {row.businessName || "Untitled prospect"}
+              </div>
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  resetRowHeight(row.id);
+                }}
+                disabled={row.rowHeight == null}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-gray-700 hover:bg-gray-50 disabled:cursor-default disabled:text-gray-300 disabled:hover:bg-transparent"
+              >
+                <UnfoldVertical className="h-3.5 w-3.5" />
+                Reset row height
+              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => {
+                    setContextMenu(null);
+                    void deleteProspect(row);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-red-600 hover:bg-red-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete row
+                </button>
+              )}
+            </div>
+          );
+        })()}
     </div>
   );
 }

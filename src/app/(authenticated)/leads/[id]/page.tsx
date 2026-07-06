@@ -38,6 +38,7 @@ import { LeadNotes } from "@/components/leads/lead-notes";
 import { TierSelect } from "@/components/leads/tier-select";
 import { OfferSelect } from "@/components/leads/offer-select";
 import { OUTREACH_PUSH_ACTIVITY_TYPE } from "@/lib/services/outreach-sheet";
+import { classifyWebPresence } from "@/lib/web-presence";
 
 interface LeadDetailPageProps {
   params: Promise<{ id: string }>;
@@ -77,6 +78,28 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   });
 
   const statusDef = LEAD_STATUSES.find((s) => s.value === lead.status);
+  const webPresence = classifyWebPresence(lead.companyDomain);
+
+  const webPresenceStyles: Record<string, string> = {
+    website: "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+    placeholder: "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
+    none: "border-gray-200 bg-gray-50 text-gray-500",
+  };
+  const webPresencePill = (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${webPresenceStyles[webPresence.kind]}`}
+      title={
+        webPresence.kind === "placeholder"
+          ? `Relies on ${lead.companyDomain} instead of their own website — a core pain signal`
+          : webPresence.kind === "none"
+            ? "No website found — a core pain signal"
+            : `Has their own website: ${lead.companyDomain}`
+      }
+    >
+      <Globe className="h-3 w-3" />
+      {webPresence.label}
+    </span>
+  );
 
   const getTimingBadge = (timing: string | null) => {
     switch (timing) {
@@ -164,6 +187,13 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               {statusDef?.label || lead.status}
             </Badge>
             {getTimingBadge(lead.timingScore)}
+            {webPresence.url ? (
+              <a href={webPresence.url} target="_blank" rel="noopener noreferrer">
+                {webPresencePill}
+              </a>
+            ) : (
+              webPresencePill
+            )}
             <div className="flex flex-col items-start gap-1.5 self-center">
               <TierSelect leadId={lead.id} tier={lead.tier} />
               <OfferSelect leadId={lead.id} offer={lead.offer} />

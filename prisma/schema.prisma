@@ -465,6 +465,7 @@ model Prospect {
   nextStep      String?
   nextStepDate  DateTime?
   activityNotes String?
+  rowHeight     Int?      // custom spreadsheet row height in px (Excel-style resize)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
