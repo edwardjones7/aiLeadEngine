@@ -157,6 +157,9 @@ function truncate(text: string, max: number): string {
 }
 
 function buildProspectNotes(lead: Lead): string {
+  // Manual notes take priority — they're written for the call sheet.
+  if (lead.notes?.trim()) return truncate(lead.notes, 500);
+
   const parts: string[] = [];
   if (lead.icpScore != null) parts.push(`ICP ${Math.round(lead.icpScore)}`);
   const angle = lead.recommendedAngle || lead.icpScoreReasoning;

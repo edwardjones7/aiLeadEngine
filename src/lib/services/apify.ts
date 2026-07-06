@@ -507,7 +507,8 @@ export async function runApifyAgent<TItem = Record<string, unknown>>(
 
   if (!options.fetchDatasetItems) {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
-      await trackApifyRunUsage(run);
+      // Fire and forget — usage analytics must never stall the caller.
+      void trackApifyRunUsage(run).catch(() => {});
     }
     return { run, datasetItems: [] };
   }
@@ -520,7 +521,8 @@ export async function runApifyAgent<TItem = Record<string, unknown>>(
         timeoutMs: 10 * 60 * 1000,
       });
 
-  await trackApifyRunUsage(finalRun);
+  // Fire and forget — usage analytics must never stall the pipeline.
+  void trackApifyRunUsage(finalRun).catch(() => {});
 
   if (finalRun.status !== "SUCCEEDED") {
     throw new Error(

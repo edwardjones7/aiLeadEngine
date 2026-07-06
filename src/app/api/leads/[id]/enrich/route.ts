@@ -130,20 +130,10 @@ export async function POST(
       data: { status: "ENRICHING" },
     });
 
-    // Get Serper API key
-    const serperApiKey =
-      process.env.SERPER_API_KEY ||
-      (
-        await prisma.systemSetting.findUnique({
-          where: { key: "serperApiKey" },
-          select: { value: true },
-        })
-      )?.value;
-    if (!serperApiKey) {
-      throw new Error("Serper API key not configured");
-    }
-
-    // Gather data from all sources in parallel (search + scraping + social)
+    // Manual re-enrich runs on FREE sources only: DuckDuckGo search (no key,
+    // no per-query cost) + Jina Reader website scraping (free). Social intel
+    // is skipped because it rides paid Serper queries. Passing an empty
+    // Serper key switches the search runner to DuckDuckGo.
     const multiSourceData = await gatherMultiSourceData(
       {
         firstName: lead.firstName,
@@ -155,7 +145,8 @@ export async function POST(
         industry: lead.industry,
         companyLocation: lead.companyLocation,
       },
-      serperApiKey
+      "",
+      { webSearch: true, webScraping: true, socialIntel: false, apifyIntel: false }
     );
 
     if (!hasAnySourceData(multiSourceData)) {
@@ -166,11 +157,12 @@ export async function POST(
 
     // Store raw enrichment data for audit trail
     for (const result of multiSourceData.searchResults) {
-      const query = (result as Record<string, unknown>).query as string || "search";
+      const record = result as Record<string, unknown>;
+      const query = (record.query as string) || "search";
       await prisma.enrichmentRaw.create({
         data: {
           leadId: id,
-          source: "serper",
+          source: (record.source as string) || "search",
           query,
           rawData: JSON.stringify(result),
         },

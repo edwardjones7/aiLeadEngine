@@ -89,6 +89,9 @@ model Lead {
   enrichedAt          DateTime?
   enrichmentVersion   Int      @default(0)
 
+  // Manual Notes (flows into "Prospect Notes" on the outreach sheet)
+  notes               String?
+
   // Status & Workflow
   status              String   @default("DISCOVERED") // DISCOVERED | SCORING | QUALIFIED | DISQUALIFIED | ENRICHING | ENRICHED | SEQUENCED | DEPLOYED | REPLIED | MEETING_BOOKED | NURTURE | REJECTED | ARCHIVED
   source              String   @default("APOLLO_SEARCH") // APOLLO_SEARCH | APOLLO_TRIGGER | MANUAL_IMPORT | CLOSE_IMPORT

@@ -203,6 +203,82 @@ async function searchSerperWithRetry(
   return null;
 }
 
+// ============================================================
+// DuckDuckGo search (free — no API key, no per-query cost)
+// ============================================================
+// Used when no Serper key is passed (e.g. the manual Re-Enrich button).
+// Scrapes the DuckDuckGo HTML endpoint and normalizes results to the same
+// { query, organic: [{title, link, snippet}] } shape Serper returns, so
+// everything downstream is identical.
+
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&nbsp;/g, " ");
+}
+
+function stripTags(s: string): string {
+  return decodeHtmlEntities(s.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+}
+
+async function searchDuckDuckGo(
+  query: string
+): Promise<Record<string, unknown> | null> {
+  try {
+    const response = await fetch(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+          Accept: "text/html",
+        },
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    if (!response.ok) {
+      console.warn(`DuckDuckGo returned ${response.status} for query "${query}"`);
+      return null;
+    }
+    const html = await response.text();
+
+    const organic: Array<{ title: string; link: string; snippet: string }> = [];
+    // Attribute order varies (href can precede class) — match the whole
+    // anchor tag, then pull href out of the attribute blob.
+    const links = Array.from(
+      html.matchAll(/<a\b([^>]*\bresult__a\b[^>]*)>([\s\S]*?)<\/a>/g)
+    );
+    const snippets = Array.from(
+      html.matchAll(
+        /<(?:a|div|td)\b[^>]*\bresult__snippet\b[^>]*>([\s\S]*?)<\/(?:a|div|td)>/g
+      )
+    );
+    for (let i = 0; i < Math.min(links.length, 8); i++) {
+      const hrefMatch = links[i][1].match(/href="([^"]+)"/);
+      // DDG wraps result links as //duckduckgo.com/l/?uddg=<encoded-url>&…
+      let href = hrefMatch ? hrefMatch[1] : "";
+      const uddg = href.match(/[?&]uddg=([^&]+)/);
+      if (uddg) href = decodeURIComponent(uddg[1]);
+      if (!href) continue;
+      organic.push({
+        title: stripTags(links[i][2]),
+        link: href,
+        snippet: snippets[i] ? stripTags(snippets[i][1]) : "",
+      });
+    }
+
+    if (organic.length === 0) return null;
+    return { query, source: "duckduckgo", organic };
+  } catch (error) {
+    console.warn(`DuckDuckGo search failed for query "${query}"`, error);
+    return null;
+  }
+}
+
 async function runSearchQueries(
   context: EnrichmentContext,
   serperApiKey: string
@@ -223,11 +299,18 @@ async function runSearchQueries(
   const results: Record<string, unknown>[] = [];
 
   // Execute per-lead queries sequentially to avoid burst rate-limit spikes.
+  // No Serper key = free mode: DuckDuckGo HTML search, zero cost.
   for (const query of queries) {
-    const data = await searchSerperWithRetry(query, serperApiKey);
+    const data = serperApiKey
+      ? await searchSerperWithRetry(query, serperApiKey)
+      : await searchDuckDuckGo(query);
     if (!data) continue;
 
-    void trackUsage({ serperQueries: 1, estimatedCostCents: 1 });
+    if (serperApiKey) {
+      void trackUsage({ serperQueries: 1, estimatedCostCents: 1 });
+    } else {
+      await sleep(400); // be polite to DuckDuckGo between queries
+    }
     results.push(data);
   }
 

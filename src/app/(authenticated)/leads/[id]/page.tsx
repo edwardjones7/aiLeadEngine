@@ -11,7 +11,6 @@ import {
   Globe,
   MapPin,
   Sparkles,
-  RefreshCw,
   Send,
   X,
   ExternalLink,
@@ -34,6 +33,8 @@ import { Separator } from "@/components/ui/separator";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { EditLeadDialog } from "@/components/leads/edit-lead-dialog";
 import { PushToOutreachButton } from "@/components/leads/push-to-outreach-button";
+import { ReEnrichButton } from "@/components/leads/re-enrich-button";
+import { LeadNotes } from "@/components/leads/lead-notes";
 import { TierSelect } from "@/components/leads/tier-select";
 import { OUTREACH_PUSH_ACTIVITY_TYPE } from "@/lib/services/outreach-sheet";
 
@@ -204,10 +205,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
             leadId={lead.id}
             alreadyPushed={!!outreachPush}
           />
-          <Button variant="outline" size="sm">
-            <RefreshCw className="mr-2 h-3.5 w-3.5" />
-            Re-Enrich
-          </Button>
+          <ReEnrichButton leadId={lead.id} />
           <Button variant="outline" size="sm">
             <Sparkles className="mr-2 h-3.5 w-3.5" />
             Generate Sequence
@@ -278,6 +276,9 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
           )}
         </CardContent>
       </Card>
+
+      {/* Notes */}
+      <LeadNotes leadId={lead.id} initialNotes={lead.notes || ""} />
 
       {/* Tabbed Content */}
       <Tabs defaultValue="intelligence" className="space-y-4">
@@ -596,10 +597,12 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   <p className="mt-1 text-sm text-gray-500">
                     Run enrichment to generate intelligence for this lead.
                   </p>
-                  <Button variant="outline" className="mt-4">
-                    <Sparkles className="mr-2 h-4 w-4" />
-                    Start Enrichment
-                  </Button>
+                  <ReEnrichButton
+                    leadId={lead.id}
+                    label="Start Enrichment"
+                    sparkles
+                    className="mt-4"
+                  />
                 </CardContent>
               </Card>
             )}
