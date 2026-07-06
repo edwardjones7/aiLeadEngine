@@ -1,0 +1,93 @@
+import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import {
+  OUTREACH_PUSH_ACTIVITY_TYPE,
+  loadOutreachSheetConfig,
+  pushLeadToOutreachSheet,
+} from "@/lib/services/outreach-sheet";
+
+export async function POST(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { id } = params;
+
+    const lead = await prisma.lead.findUnique({ where: { id } });
+    if (!lead) {
+      return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+    }
+
+    if (session.user.role === "MEMBER" && lead.assignedToId !== session.user.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const config = await loadOutreachSheetConfig();
+    if (!config) {
+      return NextResponse.json(
+        {
+          error:
+            "Outreach sheet webhook not configured. Set the webhook URL under Admin > Settings > Outreach Sheet.",
+        },
+        { status: 400 }
+      );
+    }
+
+    let force = false;
+    try {
+      const body = await request.json();
+      force = body?.force === true;
+    } catch {
+      // No body — default behavior
+    }
+
+    // Guard against pushing the same lead onto the call list twice
+    const existingPush = await prisma.activity.findFirst({
+      where: { leadId: id, type: OUTREACH_PUSH_ACTIVITY_TYPE },
+      orderBy: { createdAt: "desc" },
+    });
+    if (existingPush && !force) {
+      return NextResponse.json(
+        {
+          error: "Lead was already pushed to the outreach sheet",
+          alreadyPushed: true,
+          pushedAt: existingPush.createdAt,
+        },
+        { status: 409 }
+      );
+    }
+
+    const result = await pushLeadToOutreachSheet(lead, config);
+    if (!result.success) {
+      return NextResponse.json(
+        { error: result.error || "Failed to push lead to outreach sheet" },
+        { status: 502 }
+      );
+    }
+
+    await prisma.activity.create({
+      data: {
+        leadId: id,
+        userId: session.user.id,
+        type: OUTREACH_PUSH_ACTIVITY_TYPE,
+        title: "Pushed to outreach sheet",
+        description: `${lead.companyName} added to the cold-calling prospects list`,
+        metadata: JSON.stringify({ repush: !!existingPush }),
+      },
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("Error pushing lead to outreach sheet:", error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Internal server error" },
+      { status: 500 }
+    );
+  }
+}

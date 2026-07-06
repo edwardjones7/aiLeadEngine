@@ -41,6 +41,10 @@ interface SettingsData {
   apifyEnrichmentEnabled: string;
   apifyEnrichmentActorId: string;
 
+  // Outreach Sheet
+  outreachSheetWebhookUrl: string;
+  outreachSheetSecret: string;
+
   // AI Context
   companyContext: string;
 }
@@ -65,6 +69,8 @@ export default function SettingsPage() {
     apifyDiscoveryActorId: "",
     apifyEnrichmentEnabled: "false",
     apifyEnrichmentActorId: "",
+    outreachSheetWebhookUrl: "",
+    outreachSheetSecret: "",
     companyContext: "",
   });
   const [loading, setLoading] = useState(true);
@@ -406,6 +412,40 @@ export default function SettingsPage() {
               </p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Outreach Sheet */}
+      <Card className="border-gray-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Sliders className="h-4 w-4 text-gray-500" />
+            Outreach Sheet
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label className="text-gray-700">Outreach Sheet Webhook URL</Label>
+            <Input
+              value={settings.outreachSheetWebhookUrl}
+              onChange={(e) =>
+                updateSetting("outreachSheetWebhookUrl", e.target.value)
+              }
+              placeholder="https://script.google.com/macros/s/.../exec"
+              className="h-9 font-mono text-sm"
+            />
+            <p className="text-xs text-gray-400">
+              Apps Script web-app URL for the cold-calling spreadsheet. The
+              Push to Outreach button appends leads to the Prospects tab. Setup
+              steps are in ONBOARDING_SETUP.md.
+            </p>
+          </div>
+          <ApiKeyInput
+            id="outreach-sheet-secret"
+            label="Outreach Sheet Secret"
+            settingKey="outreachSheetSecret"
+            placeholder="Shared secret configured in the Apps Script"
+          />
         </CardContent>
       </Card>
 

@@ -44,11 +44,15 @@ Title: ${lead.title || "Unknown"}
 Company: ${lead.companyName}
 Domain: ${lead.companyDomain || "Unknown"}
 Industry: ${lead.industry || "Unknown"}
+Location: ${lead.companyLocation || "Unknown"}
+Phone: ${lead.phone || "Unknown"}
 
 RESEARCH DATA:
 ${researchDocument}
 
-Provide a JSON response with these fields:
+IDENTITY CHECK (do this FIRST): verify the research data describes ONE business that matches this lead — anchor the match on the domain, location, or phone above. If the results mix multiple distinct businesses sharing a similar name and you cannot confidently isolate which one is this lead, respond with ONLY {"identityAmbiguous": true, "identityReason": "<one sentence>"} and nothing else. Do NOT write briefs that blend or hedge across multiple businesses — an ambiguous profile is worse than none.
+
+Otherwise, provide a JSON response with these fields:
 - companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
 - contactBrief: A 2-3 sentence overview of the contact's role, background, and social activity/interests
 - competitiveIntel: Key competitive insights (reference specific tools/products from their website and tech stack)
@@ -146,6 +150,7 @@ export async function POST(
         linkedinUrl: lead.linkedinUrl,
         title: lead.title,
         industry: lead.industry,
+        companyLocation: lead.companyLocation,
       },
       serperApiKey
     );
@@ -197,6 +202,34 @@ export async function POST(
       lead as unknown as Record<string, unknown>,
       researchDocument
     );
+
+    // Identity ambiguity: research matched multiple distinct businesses with
+    // the same name. Restore the prior status and surface the reason so the
+    // user can decide (fix the lead's location/domain, or reject it).
+    if (enrichment.identityAmbiguous === true) {
+      const identityReason =
+        sanitizeEnrichmentText(enrichment.identityReason) ||
+        "Research matched multiple distinct businesses sharing this name; the lead's business could not be isolated.";
+      await prisma.lead.update({
+        where: { id },
+        data: { status: previousStatus },
+      });
+      await prisma.activity.create({
+        data: {
+          leadId: id,
+          userId: session.user.id,
+          type: "LEAD_ENRICHED",
+          title: "Enrichment skipped: ambiguous identity",
+          description: identityReason.slice(0, 500),
+        },
+      });
+      return NextResponse.json(
+        {
+          error: `Enrichment skipped — ambiguous identity: ${identityReason} Add a location, website, or phone number to the lead, or reject it.`,
+        },
+        { status: 422 }
+      );
+    }
 
     if (!hasMeaningfulEnrichmentContent(enrichment)) {
       throw new Error(

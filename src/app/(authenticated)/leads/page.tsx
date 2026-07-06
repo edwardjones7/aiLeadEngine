@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LEAD_STATUSES, LEAD_SOURCES, TIMING_SCORES, DEFAULT_PAGE_SIZE } from "@/lib/constants";
+import { OUTREACH_PUSH_ACTIVITY_TYPE } from "@/lib/services/outreach-sheet";
 import { Suspense } from "react";
 
 interface LeadsPageProps {
@@ -125,6 +126,18 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
 
   const totalPages = Math.ceil(totalCount / pageSize);
 
+  // Which of the visible leads are already on the outreach call sheet
+  const outreachPushes = leads.length
+    ? await prisma.activity.findMany({
+        where: {
+          type: OUTREACH_PUSH_ACTIVITY_TYPE,
+          leadId: { in: leads.map((l) => l.id) },
+        },
+        select: { leadId: true },
+      })
+    : [];
+  const outreachPushedIds = new Set(outreachPushes.map((a) => a.leadId));
+
   const visibleBatches =
     selectedBatch && !batches.some((b) => b.id === selectedBatch.id)
       ? [selectedBatch, ...batches]
@@ -188,6 +201,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     batchId: l.batchId,
     closeLeadId: l.closeLeadId,
     closeSyncedAt: l.closeSyncedAt?.toISOString() || null,
+    outreachPushed: outreachPushedIds.has(l.id),
     createdAt: l.createdAt.toISOString(),
   }));
 

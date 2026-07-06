@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
+import { PushToOutreachButton } from "./push-to-outreach-button";
 import type { SerializedLead, FilterParams } from "./leads-table-client";
 
 interface LeadsGridClientProps {
@@ -216,9 +217,16 @@ export function LeadsGridClient({ leads, totalCount, filterParams }: LeadsGridCl
                           </Badge>
                         )}
                       </div>
-                      <span className="text-xs text-gray-400">
-                        {new Date(lead.createdAt).toLocaleDateString()}
-                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs text-gray-400">
+                          {new Date(lead.createdAt).toLocaleDateString()}
+                        </span>
+                        <PushToOutreachButton
+                          leadId={lead.id}
+                          alreadyPushed={lead.outreachPushed}
+                          compact
+                        />
+                      </div>
                     </div>
                   </Link>
                 </div>

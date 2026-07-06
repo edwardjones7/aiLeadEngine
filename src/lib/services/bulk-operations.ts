@@ -281,7 +281,7 @@ export async function runBulkEnrichment(
         );
         await throttledProgressUpdate();
 
-        await enrichSingleLead(
+        const { ambiguous } = await enrichSingleLead(
           leadId,
           userId,
           serperApiKey,
@@ -290,12 +290,20 @@ export async function runBulkEnrichment(
           effectiveEnrichmentFeatures
         );
 
-        progress.enriched++;
-        addLog(
-          progress,
-          `Enriched ${progress.enriched}/${eligibleIds.length}: ${leadName} (${companyName}) ✓`,
-          "success"
-        );
+        if (ambiguous) {
+          addLog(
+            progress,
+            `Disqualified during enrichment: ${companyName} — ambiguous identity (multiple businesses share this name)`,
+            "warn"
+          );
+        } else {
+          progress.enriched++;
+          addLog(
+            progress,
+            `Enriched ${progress.enriched}/${eligibleIds.length}: ${leadName} (${companyName}) ✓`,
+            "success"
+          );
+        }
         await throttledProgressUpdate();
       } catch (err) {
         const message =

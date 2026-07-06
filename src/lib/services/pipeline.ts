@@ -261,6 +261,10 @@ Weighted scoring rubric — award points per dimension, total 0-100:
 - Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change. "Running Meta ads (ACTIVE)" in the description is a strong signal — they already pay for traffic.
 - Owner accessibility (0-5): A listed phone number (owner-operated, reachable by cold call) scores points.
 
+Missing data scores ZERO, not partial credit. Location "Unknown" = 0 geography points. Unknown rating/review count = at most 5 establishment points. Never award benefit-of-the-doubt points for data you cannot see.
+
+Identity check: a business that cannot be uniquely identified and contacted — no domain, no location, and no phone — is a disqualifier (score 0-15). A bare business name, especially a generic trade name, matches many unrelated businesses and cannot be verified or researched.
+
 Qualification threshold: 65. Score at or above 65 = QUALIFIED.
 
 Timing Scores:
@@ -355,6 +359,47 @@ async function scoreLead(
 ): Promise<boolean> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) throw new Error(`Lead ${leadId} not found`);
+
+  // Zero-token gate: a business with no identity anchor (no domain, location,
+  // phone, email, or LinkedIn) can't be geo-verified against the ICP or
+  // contacted, and researching the bare name matches unrelated businesses
+  // sharing it. Disqualify without spending a Claude call.
+  const hasIdentityAnchor = Boolean(
+    lead.companyDomain || lead.companyLocation || lead.phone || lead.email || lead.linkedinUrl
+  );
+  if (!hasIdentityAnchor) {
+    const reasoning =
+      "Auto-disqualified without scoring: no identity anchor (no website domain, location, phone, email, or LinkedIn). Geography, reviews, and site quality are unverifiable, and web research on the bare business name would match multiple unrelated businesses.";
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: {
+        icpScore: 0,
+        icpScoreReasoning: reasoning,
+        painSignals: JSON.stringify([]),
+        timingScore: "nurture",
+        timingReasoning: "Unidentifiable business — nothing to verify or contact.",
+        scoredAt: new Date(),
+        status: "DISQUALIFIED",
+      },
+    });
+    await prisma.activity.create({
+      data: {
+        leadId,
+        userId,
+        type: "LEAD_SCORED",
+        title: "Lead scored: 0/100 (auto-disqualified)",
+        description: `Disqualified — ${reasoning}`.slice(0, 500),
+        metadata: JSON.stringify({
+          icpScore: 0,
+          timingScore: "nurture",
+          status: "DISQUALIFIED",
+          autoDisqualified: true,
+          batch: true,
+        }),
+      },
+    });
+    return false;
+  }
 
   await prisma.lead.update({
     where: { id: leadId },
@@ -857,9 +902,13 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
 
     await runPool(qualifiedLeads, CONCURRENCY.enrichment, async (ql) => {
       try {
-        await enrichSingleLead(ql.id, userId, serperApiKey, anthropicApiKey, claudeModel, effectiveEnrichmentFeatures);
-        progress.enriched++;
-        addLog(progress, `Enriched ${progress.enriched}/${qualifiedLeads.length}: ${ql.firstName} ${ql.lastName} (${ql.companyName})`, "success");
+        const { ambiguous } = await enrichSingleLead(ql.id, userId, serperApiKey, anthropicApiKey, claudeModel, effectiveEnrichmentFeatures);
+        if (ambiguous) {
+          addLog(progress, `Disqualified during enrichment: ${ql.companyName} — ambiguous identity (multiple businesses share this name)`, "warn");
+        } else {
+          progress.enriched++;
+          addLog(progress, `Enriched ${progress.enriched}/${qualifiedLeads.length}: ${ql.firstName} ${ql.lastName} (${ql.companyName})`, "success");
+        }
         await updateJobProgress(jobId, progress);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Enrichment failed";
@@ -993,9 +1042,13 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
 
             await runPool(qualifiedExpanded, CONCURRENCY.enrichment, async (ql) => {
               try {
-                await enrichSingleLead(ql.id, userId, serperApiKey, anthropicApiKey, claudeModel, effectiveEnrichmentFeatures);
-                progress.expandedEnriched++;
-                addLog(progress, `Enriched expanded ${progress.expandedEnriched}/${qualifiedExpanded.length}: ${ql.firstName} ${ql.lastName}`, "success");
+                const { ambiguous } = await enrichSingleLead(ql.id, userId, serperApiKey, anthropicApiKey, claudeModel, effectiveEnrichmentFeatures);
+                if (ambiguous) {
+                  addLog(progress, `Disqualified during enrichment: ${ql.companyName} — ambiguous identity`, "warn");
+                } else {
+                  progress.expandedEnriched++;
+                  addLog(progress, `Enriched expanded ${progress.expandedEnriched}/${qualifiedExpanded.length}: ${ql.firstName} ${ql.lastName}`, "success");
+                }
                 await updateJobProgress(jobId, progress);
               } catch (err) {
                 const message = err instanceof Error ? err.message : "Enrichment failed";

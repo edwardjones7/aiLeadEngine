@@ -245,7 +245,55 @@ If using Close:
 4. Test endpoint:
 - `GET /api/webhooks/close` should return `configured: true`
 
-## 12. Final Verification Checklist
+## 12. Outreach Sheet Webhook (Cold-Calling Spreadsheet)
+
+The "Push to Outreach" button on leads appends a row to the **Elenos Outreach**
+Google Sheet (`Prospects` tab) so it can be worked as a call list. It writes
+through a Google Apps Script web app — one-time setup:
+
+1. Open the Elenos Outreach spreadsheet → Extensions → Apps Script.
+2. Replace the default script with:
+
+```js
+const SECRET = "paste-a-long-random-string-here";
+
+function doPost(e) {
+  const out = (obj) =>
+    ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
+      ContentService.MimeType.JSON
+    );
+  try {
+    const body = JSON.parse(e.postData.contents);
+    if (SECRET && body.secret !== SECRET) {
+      return out({ ok: false, error: "invalid secret" });
+    }
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(
+      body.tab || "Prospects"
+    );
+    if (!sheet) return out({ ok: false, error: "tab not found" });
+    sheet.appendRow(body.row);
+    return out({ ok: true });
+  } catch (err) {
+    return out({ ok: false, error: String(err) });
+  }
+}
+```
+
+3. Deploy → New deployment → type **Web app** → Execute as **Me** → Who has
+   access: **Anyone**. Copy the web app URL (ends in `/exec`).
+4. In the app under `Admin > Settings > Outreach Sheet`, paste the web app URL
+   and the same secret. Env fallbacks: `OUTREACH_SHEET_WEBHOOK_URL`,
+   `OUTREACH_SHEET_SECRET`.
+5. After editing the script, re-deploy (Manage deployments → edit → new
+   version) — the URL stays the same.
+
+The pushed row fills: status "New", business name, owner/contact, phone,
+email, website, city/state, vertical, top pain signal + source, an A/B/C
+priority derived from the ICP score (A ≥ 80, B ≥ 65), and prospect notes from
+the recommended angle/score reasoning. Duplicate pushes are blocked unless
+confirmed in the UI.
+
+## 13. Final Verification Checklist
 
 Run these checks before class/demo:
 1. Login works with admin credentials.

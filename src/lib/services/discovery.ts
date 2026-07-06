@@ -202,6 +202,8 @@ export async function getSystemSetting(key: string): Promise<string | null> {
     jinaApiKey: "JINA_API_KEY",
     closeApiKey: "CLOSE_API_KEY",
     apifyApiKey: "APIFY_API_TOKEN",
+    outreachSheetWebhookUrl: "OUTREACH_SHEET_WEBHOOK_URL",
+    outreachSheetSecret: "OUTREACH_SHEET_SECRET",
   };
 
   const envKey = envKeyMap[key];
@@ -617,6 +619,12 @@ function candidateFromGoogleMapsPlace(
 
   const locationParts = [city, state].filter(Boolean);
   const location = locationParts.length > 0 ? locationParts.join(", ") : null;
+  const phone = pickString(record, ["phone", "phoneUnformatted", "phoneNumber", "phone_number"]);
+
+  // A place with no website, phone, AND no location has no identity anchor:
+  // it can't be geo-verified or contacted, and name-only research matches
+  // unrelated businesses with the same name. Skip instead of wasting tokens.
+  if (!websiteDomain && !phone && !location) return null;
 
   // Human-readable signal line the Claude scorer reads off companyDescription.
   const descParts = [
@@ -632,7 +640,7 @@ function candidateFromGoogleMapsPlace(
     lastName: "Owner",
     companyName: businessName,
     email: null,
-    phone: pickString(record, ["phone", "phoneUnformatted", "phoneNumber", "phone_number"]),
+    phone,
     linkedinUrl: null,
     title: "Owner",
     seniority: "Owner",
@@ -686,6 +694,16 @@ function candidateFromFacebookAd(
     pickString(snapshot, ["body", "adText", "text", "title", "caption"]) ||
     pickString(record, ["adText", "text"]);
 
+  const phone =
+    pickString(record, ["phone", "phoneNumber"]) ||
+    pickString(snapshot, ["phone", "phoneNumber", "phone_number"]);
+
+  // Ad Library items carry no location, so without a landing-page domain or a
+  // phone number there is no identity anchor at all — the advertiser can't be
+  // geo-verified, researched, or contacted. Skip instead of wasting tokens on
+  // a page name that matches unrelated businesses (e.g. generic trade names).
+  if (!websiteDomain && !phone) return null;
+
   const descParts = [
     "Running Meta ads (ACTIVE)",
     websiteDomain
@@ -699,7 +717,7 @@ function candidateFromFacebookAd(
     lastName: "Owner",
     companyName: advertiser,
     email: null,
-    phone: pickString(record, ["phone", "phoneNumber"]),
+    phone,
     linkedinUrl: null,
     title: "Owner",
     seniority: "Owner",
@@ -992,6 +1010,10 @@ Weighted scoring rubric — award points per dimension, total 0-100:
 - Buying intent (0-10): Running ads, recent rebrand, hiring/growth, new location, vendor change. "Running Meta ads (ACTIVE)" in the description is a strong signal — they already pay for traffic.
 - Owner accessibility (0-5): A listed phone number (owner-operated, reachable by cold call) scores points.
 
+Missing data scores ZERO, not partial credit. Location "Unknown" = 0 geography points. Unknown rating/review count = at most 5 establishment points. Never award benefit-of-the-doubt points for data you cannot see.
+
+Identity check: a business that cannot be uniquely identified and contacted — no domain, no location, and no phone — is a disqualifier (score 0-15). A bare business name, especially a generic trade name, matches many unrelated businesses and cannot be verified or researched.
+
 Qualification threshold: 65. Score at or above 65 = QUALIFIED.
 
 Timing Scores:
@@ -1010,6 +1032,47 @@ async function scoreLead(
 ): Promise<boolean> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) throw new Error(`Lead ${leadId} not found`);
+
+  // Zero-token gate: a business with no identity anchor (no domain, location,
+  // phone, email, or LinkedIn) can't be geo-verified against the ICP or
+  // contacted, and researching the bare name matches unrelated businesses
+  // sharing it. Disqualify without spending a Claude call.
+  const hasIdentityAnchor = Boolean(
+    lead.companyDomain || lead.companyLocation || lead.phone || lead.email || lead.linkedinUrl
+  );
+  if (!hasIdentityAnchor) {
+    const reasoning =
+      "Auto-disqualified without scoring: no identity anchor (no website domain, location, phone, email, or LinkedIn). Geography, reviews, and site quality are unverifiable, and web research on the bare business name would match multiple unrelated businesses.";
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: {
+        icpScore: 0,
+        icpScoreReasoning: reasoning,
+        painSignals: JSON.stringify([]),
+        timingScore: "nurture",
+        timingReasoning: "Unidentifiable business — nothing to verify or contact.",
+        scoredAt: new Date(),
+        status: "DISQUALIFIED",
+      },
+    });
+    await prisma.activity.create({
+      data: {
+        leadId,
+        userId,
+        type: "LEAD_SCORED",
+        title: "Lead scored: 0/100 (auto-disqualified)",
+        description: `Disqualified — ${reasoning}`.slice(0, 500),
+        metadata: JSON.stringify({
+          icpScore: 0,
+          timingScore: "nurture",
+          status: "DISQUALIFIED",
+          autoDisqualified: true,
+          batch: true,
+        }),
+      },
+    });
+    return false;
+  }
 
   await prisma.lead.update({
     where: { id: leadId },
@@ -1115,7 +1178,7 @@ export async function enrichSingleLead(
   anthropicApiKey: string,
   claudeModel: string,
   features?: Partial<EnrichmentFeatures>
-): Promise<void> {
+): Promise<{ ambiguous: boolean }> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) throw new Error(`Lead ${leadId} not found`);
 
@@ -1212,11 +1275,15 @@ Title: ${lead.title || "Unknown"}
 Company: ${lead.companyName}
 Domain: ${lead.companyDomain || "Unknown"}
 Industry: ${lead.industry || "Unknown"}
+Location: ${lead.companyLocation || "Unknown"}
+Phone: ${lead.phone || "Unknown"}
 
 RESEARCH DATA:
 ${researchDocument}
 
-Provide a JSON response with these fields:
+IDENTITY CHECK (do this FIRST): verify the research data describes ONE business that matches this lead — anchor the match on the domain, location, or phone above. If the results mix multiple distinct businesses sharing a similar name and you cannot confidently isolate which one is this lead, respond with ONLY {"identityAmbiguous": true, "identityReason": "<one sentence>"} and nothing else. Do NOT write briefs that blend or hedge across multiple businesses — an ambiguous profile is worse than none.
+
+Otherwise, provide a JSON response with these fields:
 - ownerFirstName: The owner/principal/founder's FIRST name — ONLY if explicitly stated in the research data (e.g. website About/Team page, "owned by", "founded by", a family name in the business name confirmed by the site). Use null if not clearly found. NEVER guess or invent a name.
 - ownerLastName: The owner's LAST name under the same rule, else null.
 - contactEmail: A contact email address that appears verbatim in the research data (the owner's, or a business info@/contact@ address). Must be a real email string found in the data. Use null if none is present. NEVER guess or construct an email.
@@ -1250,6 +1317,35 @@ Return ONLY valid JSON, no markdown.`;
       } else {
         enrichment = { raw: responseText };
       }
+    }
+
+    // Identity ambiguity bail: research matched multiple distinct businesses
+    // with the same name — a blended profile is useless for outreach, so
+    // disqualify instead of writing briefs (and skip sequence tokens later).
+    if (enrichment.identityAmbiguous === true) {
+      const identityReason =
+        sanitizeEnrichmentText(enrichment.identityReason) ||
+        "Research matched multiple distinct businesses sharing this name; the lead's business could not be isolated.";
+      await prisma.lead.update({
+        where: { id: leadId },
+        data: {
+          status: "DISQUALIFIED",
+          icpScoreReasoning: `Disqualified during enrichment — ambiguous identity: ${identityReason}`,
+          timingScore: "nurture",
+          timingReasoning: "Business identity could not be verified.",
+        },
+      });
+      await prisma.activity.create({
+        data: {
+          leadId,
+          userId,
+          type: "LEAD_SCORED",
+          title: "Disqualified during enrichment: ambiguous identity",
+          description: identityReason.slice(0, 500),
+          metadata: JSON.stringify({ status: "DISQUALIFIED", identityAmbiguous: true, batch: true }),
+        },
+      });
+      return { ambiguous: true };
     }
 
     // Backfill the owner's name + email if the research surfaced them.
@@ -1342,6 +1438,8 @@ Return ONLY valid JSON, no markdown.`;
         }),
       },
     });
+
+    return { ambiguous: false };
   } catch (error) {
     await prisma.lead
       .update({ where: { id: leadId }, data: { status: "QUALIFIED" } })
@@ -1893,7 +1991,7 @@ export async function runDiscoveryPipeline(
           addLog(progress, `Enriching ${i + 1}/${qualifiedLeads.length}: ${leadName} (${companyName})...`);
           await updateJobProgress(jobId, progress);
 
-          await enrichSingleLead(
+          const { ambiguous } = await enrichSingleLead(
             ql.id,
             userId,
             resolvedSerperApiKey,
@@ -1901,8 +1999,12 @@ export async function runDiscoveryPipeline(
             claudeModel,
             effectiveEnrichmentFeatures
           );
-          progress.enriched++;
-          addLog(progress, `Enriched ${progress.enriched}/${qualifiedLeads.length}: ${leadName} (${companyName}) complete`, "success");
+          if (ambiguous) {
+            addLog(progress, `Disqualified during enrichment: ${companyName} — ambiguous identity (multiple businesses share this name)`, "warn");
+          } else {
+            progress.enriched++;
+            addLog(progress, `Enriched ${progress.enriched}/${qualifiedLeads.length}: ${leadName} (${companyName}) complete`, "success");
+          }
           await updateJobProgress(jobId, progress);
         } catch (err) {
           const message = err instanceof Error ? err.message : "Enrichment failed";

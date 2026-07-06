@@ -33,6 +33,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { EditLeadDialog } from "@/components/leads/edit-lead-dialog";
+import { PushToOutreachButton } from "@/components/leads/push-to-outreach-button";
+import { OUTREACH_PUSH_ACTIVITY_TYPE } from "@/lib/services/outreach-sheet";
 
 interface LeadDetailPageProps {
   params: Promise<{ id: string }>;
@@ -65,6 +67,11 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   });
 
   if (!lead) notFound();
+
+  const outreachPush = await prisma.activity.findFirst({
+    where: { leadId: id, type: OUTREACH_PUSH_ACTIVITY_TYPE },
+    select: { id: true },
+  });
 
   const statusDef = LEAD_STATUSES.find((s) => s.value === lead.status);
 
@@ -190,6 +197,10 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               companyDescription: lead.companyDescription,
               status: lead.status,
             }}
+          />
+          <PushToOutreachButton
+            leadId={lead.id}
+            alreadyPushed={!!outreachPush}
           />
           <Button variant="outline" size="sm">
             <RefreshCw className="mr-2 h-3.5 w-3.5" />

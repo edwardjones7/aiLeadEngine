@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
+import { PushToOutreachButton } from "./push-to-outreach-button";
 
 // ============================================================
 // Types
@@ -29,6 +30,7 @@ export interface SerializedLead {
   batchId: string | null;
   closeLeadId?: string | null;
   closeSyncedAt?: string | null;
+  outreachPushed?: boolean;
   createdAt: string;
 }
 
@@ -165,12 +167,15 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
                 <th className="px-4 py-3 text-left font-medium text-gray-500">
                   CRM
                 </th>
+                <th className="px-4 py-3 text-left font-medium text-gray-500">
+                  Outreach
+                </th>
               </tr>
             </thead>
             {allOnPageSelected && hasMorePages && !allMatchingSelected && (
               <tbody>
                 <tr>
-                  <td colSpan={8} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
+                  <td colSpan={9} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
                     All {leads.length} leads on this page are selected.{" "}
                     <button
                       onClick={selectAllMatching}
@@ -186,7 +191,7 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
             {allMatchingSelected && (
               <tbody>
                 <tr>
-                  <td colSpan={8} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
+                  <td colSpan={9} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
                     All {selectedIds.size} leads matching this filter are selected.{" "}
                     <button
                       onClick={clearSelection}
@@ -255,6 +260,13 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
                       ) : (
                         <span className="text-xs text-gray-400">—</span>
                       )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <PushToOutreachButton
+                        leadId={lead.id}
+                        alreadyPushed={lead.outreachPushed}
+                        compact
+                      />
                     </td>
                   </tr>
                 );
