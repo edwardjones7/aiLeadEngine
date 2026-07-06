@@ -210,6 +210,9 @@ async function runSearchQueries(
   const loc = context.companyLocation ? ` ${context.companyLocation}` : "";
   const queries = [
     `${context.companyName}${loc} owner`,
+    // Phrases that surface the owner's actual name (BBB listings, news,
+    // "owned by John Smith" mentions, LinkedIn profiles).
+    `"${context.companyName}"${loc} "owned by" OR founder OR president`,
     `${context.companyName}${loc} contact email`,
     `${context.companyName}${loc}`,
   ];

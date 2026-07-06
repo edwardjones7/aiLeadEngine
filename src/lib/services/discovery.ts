@@ -687,8 +687,10 @@ function candidateFromGoogleMapsPlace(
   ].filter(Boolean);
 
   return {
-    firstName: "Unknown",
-    lastName: "Owner",
+    // No contact person on a Maps place — use the business name as the
+    // display name until enrichment backfills the real owner.
+    firstName: businessName,
+    lastName: "",
     companyName: businessName,
     email: null,
     phone,
@@ -771,8 +773,10 @@ function candidateFromFacebookAd(
   ].filter(Boolean);
 
   return {
-    firstName: "Unknown",
-    lastName: "Owner",
+    // No contact person on an Ad Library item — use the advertiser name as
+    // the display name until enrichment backfills the real owner.
+    firstName: advertiser,
+    lastName: "",
     companyName: advertiser,
     email: null,
     phone,
@@ -822,6 +826,9 @@ function candidateFromApifyItem(item: unknown): ApifyLeadCandidate | null {
   ]);
   const split = splitName(fullName);
 
+  // When the item carries no usable person name, fall back to the company
+  // name as the display name rather than "Unknown Contact".
+  const hasRealName = Boolean(firstNameRaw || lastNameRaw || fullName);
   const firstName = firstNameRaw || split.firstName;
   const lastName = lastNameRaw || split.lastName;
 
@@ -864,8 +871,8 @@ function candidateFromApifyItem(item: unknown): ApifyLeadCandidate | null {
       : null;
 
   return {
-    firstName,
-    lastName,
+    firstName: hasRealName ? firstName : companyName,
+    lastName: hasRealName ? lastName : "",
     companyName,
     email: pickString(record, [
       "email",
@@ -1353,8 +1360,8 @@ ${researchDocument}
 IDENTITY CHECK (do this FIRST): verify the research data describes ONE business that matches this lead — anchor the match on the domain, location, or phone above. If the results mix multiple distinct businesses sharing a similar name and you cannot confidently isolate which one is this lead, respond with ONLY {"identityAmbiguous": true, "identityReason": "<one sentence>"} and nothing else. Do NOT write briefs that blend or hedge across multiple businesses — an ambiguous profile is worse than none.
 
 Otherwise, provide a JSON response with these fields:
-- ownerFirstName: The owner/principal/founder's FIRST name — ONLY if explicitly stated in the research data (e.g. website About/Team page, "owned by", "founded by", a family name in the business name confirmed by the site). Use null if not clearly found. NEVER guess or invent a name.
-- ownerLastName: The owner's LAST name under the same rule, else null.
+- ownerFirstName: The owner/principal/founder's FIRST name. HUNT HARD for this across EVERY source in the research data before giving up: website About/Team page content; "owned by" / "founded by" / "owner: X" phrasing anywhere; Google review text and owner responses (reviews often say "Mike and his crew..." and owner replies are often signed with a name); BBB profiles (principal/contact listings); LinkedIn results; Facebook page intro/about text; local news mentions; a family name in the business name confirmed elsewhere ("Lyons Electrical" + a Mr. Lyons in reviews). Report a name ONLY if it appears in the data — NEVER guess or invent one. Use null if genuinely absent.
+- ownerLastName: The owner's LAST name under the same rule, else null. If only a first name appears (common in review responses), return the first name with ownerLastName null.
 - contactEmail: A contact email address that appears verbatim in the research data (the owner's, or a business info@/contact@ address). Must be a real email string found in the data. Use null if none is present. NEVER guess or construct an email.
 - companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
 - contactBrief: A 2-3 sentence overview of the owner/contact and the business, useful for a cold call
@@ -1426,13 +1433,18 @@ Return ONLY valid JSON, no markdown.`;
     const validEmail =
       rawEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail) ? rawEmail.toLowerCase() : null;
 
+    // "Placeholder" covers the legacy Unknown/Owner names AND the new
+    // company-name-as-display-name fallback — both should yield to a real
+    // owner name once research finds one.
     const isPlaceholderName = (value: string | null | undefined) =>
-      !value || ["unknown", "owner", "contact", "n/a"].includes(value.trim().toLowerCase());
+      !value ||
+      ["unknown", "owner", "contact", "n/a"].includes(value.trim().toLowerCase()) ||
+      value.trim().toLowerCase() === lead.companyName.trim().toLowerCase();
 
     const contactUpdate: { firstName?: string; lastName?: string; email?: string; emailVerified?: boolean } = {};
     if (ownerFirst && isPlaceholderName(lead.firstName)) {
       contactUpdate.firstName = ownerFirst;
-      contactUpdate.lastName = ownerLast || "Owner";
+      contactUpdate.lastName = ownerLast || "";
     }
     if (validEmail && !lead.email) {
       contactUpdate.email = validEmail;

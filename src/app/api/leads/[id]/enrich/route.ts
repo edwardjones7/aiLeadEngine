@@ -53,6 +53,9 @@ ${researchDocument}
 IDENTITY CHECK (do this FIRST): verify the research data describes ONE business that matches this lead — anchor the match on the domain, location, or phone above. If the results mix multiple distinct businesses sharing a similar name and you cannot confidently isolate which one is this lead, respond with ONLY {"identityAmbiguous": true, "identityReason": "<one sentence>"} and nothing else. Do NOT write briefs that blend or hedge across multiple businesses — an ambiguous profile is worse than none.
 
 Otherwise, provide a JSON response with these fields:
+- ownerFirstName: The owner/principal/founder's FIRST name. HUNT HARD for this across EVERY source in the research data before giving up: website About/Team page content; "owned by" / "founded by" / "owner: X" phrasing anywhere; Google review text and owner responses (reviews often say "Mike and his crew..." and owner replies are often signed with a name); BBB profiles (principal/contact listings); LinkedIn results; Facebook page intro/about text; local news mentions; a family name in the business name confirmed elsewhere. Report a name ONLY if it appears in the data — NEVER guess or invent one. Use null if genuinely absent.
+- ownerLastName: The owner's LAST name under the same rule, else null. If only a first name appears, return it with ownerLastName null.
+- contactEmail: A contact email address that appears verbatim in the research data (the owner's, or a business info@/contact@ address). Must be a real email string found in the data. Use null if none is present. NEVER guess or construct an email.
 - companyBrief: A 2-3 paragraph overview of the company (incorporate website content for accuracy)
 - contactBrief: A 2-3 sentence overview of the contact's role, background, and social activity/interests
 - competitiveIntel: Key competitive insights (reference specific tools/products from their website and tech stack)
@@ -229,6 +232,35 @@ export async function POST(
         },
         { status: 422 }
       );
+    }
+
+    // Backfill the owner's name + email if the research surfaced them.
+    // Done BEFORE the meaningful-content gate so a discovered contact
+    // survives even when the briefs come back thin.
+    const ownerFirst = sanitizeEnrichmentText(enrichment.ownerFirstName);
+    const ownerLast = sanitizeEnrichmentText(enrichment.ownerLastName);
+    const rawEmail = sanitizeEnrichmentText(enrichment.contactEmail);
+    const validEmail =
+      rawEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail) ? rawEmail.toLowerCase() : null;
+
+    // Placeholder covers legacy Unknown/Owner names AND the
+    // company-name-as-display-name fallback.
+    const isPlaceholderName = (value: string | null | undefined) =>
+      !value ||
+      ["unknown", "owner", "contact", "n/a"].includes(value.trim().toLowerCase()) ||
+      value.trim().toLowerCase() === lead.companyName.trim().toLowerCase();
+
+    const contactUpdate: { firstName?: string; lastName?: string; email?: string; emailVerified?: boolean } = {};
+    if (ownerFirst && isPlaceholderName(lead.firstName)) {
+      contactUpdate.firstName = ownerFirst;
+      contactUpdate.lastName = ownerLast || "";
+    }
+    if (validEmail && !lead.email) {
+      contactUpdate.email = validEmail;
+      contactUpdate.emailVerified = false;
+    }
+    if (Object.keys(contactUpdate).length > 0) {
+      await prisma.lead.update({ where: { id }, data: contactUpdate }).catch(() => {});
     }
 
     if (!hasMeaningfulEnrichmentContent(enrichment)) {
