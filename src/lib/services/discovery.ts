@@ -586,6 +586,52 @@ function splitName(fullName: string | null): { firstName: string; lastName: stri
   return { firstName, lastName };
 }
 
+// ============================================================
+// Excluded-business detection (zero-token ICP guardrails)
+// ============================================================
+// The ICP excludes marketing agencies, lead-gen shops, SaaS, coaches,
+// restaurants/cafes/bars, and ecommerce. Ad-library keyword searches
+// especially surface VENDORS selling to the trades ("Stop Chasing $99
+// Leads") rather than the trades themselves. Catch those deterministically
+// before a lead row or a Claude scoring call is spent on them.
+
+// Vendor-ish tokens in the business name or domain.
+const EXCLUDED_NAME_RE =
+  /marketing|agenc(?:y|ies)|\bseo\b|funnels?|lead[\s-]?gen\w*|\bleads?\b|lead(?:fuse|flow|hub|source|engine|machine|magnet|rocket|pros?)|consult(?:ing|ancy|ants?)|\bcoach(?:ing|es)?\b|mastermind|\bsaas\b|\bcrm\b|\bsoftware\b|web\s?design|\be-?com(?:merce)?\b|shopify|growth\s?(?:lab|hack|partners?)/i;
+
+// Excluded Google Maps categories (agencies, software, food & drink).
+const EXCLUDED_CATEGORY_RE =
+  /marketing|advertis|media agency|website|web design|software|e-?commerce|internet|\brestaurant\b|\bcafe\b|coffee shop|\bbar\b|night ?club|consultant|\bcoach/i;
+
+// Ad copy that talks to business owners instead of homeowners/car owners.
+// A real detailing shop advertises "$149 ceramic special", not "leads".
+const VENDOR_AD_TEXT_RE =
+  /\bleads?\b|per[\s-]lead|book(?:ed)?\s+(?:more\s+)?(?:jobs|appointments|calls|estimates)|\bagency\b|\bmarketing\b|(?:grow|scale|10x|double)\s+your\s+(?:business|shop|company|revenue)|\broi\b|business\s+owners?|for\s+(?:contractors|roofers|plumbers|electricians|detailers|landscapers|hvac)/i;
+
+/**
+ * Returns a human-readable exclusion reason when the business is a
+ * categorically-excluded ICP type (B2B vendor, agency, SaaS, food & drink),
+ * or null when it looks like a legitimate prospect.
+ */
+export function excludedBusinessReason(input: {
+  name?: string | null;
+  domain?: string | null;
+  category?: string | null;
+  adText?: string | null;
+}): string | null {
+  const nameAndDomain = [input.name, input.domain].filter(Boolean).join(" ");
+  if (nameAndDomain && EXCLUDED_NAME_RE.test(nameAndDomain)) {
+    return "name/domain matches an excluded category (marketing, lead-gen, SaaS, coaching, web design)";
+  }
+  if (input.category && EXCLUDED_CATEGORY_RE.test(input.category)) {
+    return `business category "${input.category}" is an excluded vertical`;
+  }
+  if (input.adText && VENDOR_AD_TEXT_RE.test(input.adText)) {
+    return "ad copy targets business owners — a B2B vendor selling to the trades, not a service business";
+  }
+  return null;
+}
+
 /**
  * Detects an Apify Google Maps "place" item (business, not a person) and maps
  * it into a lead candidate. The business name becomes companyName; there is no
@@ -625,6 +671,11 @@ function candidateFromGoogleMapsPlace(
   // it can't be geo-verified or contacted, and name-only research matches
   // unrelated businesses with the same name. Skip instead of wasting tokens.
   if (!websiteDomain && !phone && !location) return null;
+
+  // Excluded ICP category (agency, software, food & drink) — skip outright.
+  if (excludedBusinessReason({ name: businessName, domain: websiteDomain, category })) {
+    return null;
+  }
 
   // Human-readable signal line the Claude scorer reads off companyDescription.
   const descParts = [
@@ -703,6 +754,13 @@ function candidateFromFacebookAd(
   // geo-verified, researched, or contacted. Skip instead of wasting tokens on
   // a page name that matches unrelated businesses (e.g. generic trade names).
   if (!websiteDomain && !phone) return null;
+
+  // Keyword searches in the Ad Library surface vendors selling TO the trades
+  // (lead-gen, marketing agencies, SaaS). Their name, landing domain, or ad
+  // copy gives them away — skip before a lead row is created.
+  if (excludedBusinessReason({ name: advertiser, domain: websiteDomain || linkRaw, adText })) {
+    return null;
+  }
 
   const descParts = [
     "Running Meta ads (ACTIVE)",
@@ -1033,16 +1091,25 @@ async function scoreLead(
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) throw new Error(`Lead ${leadId} not found`);
 
-  // Zero-token gate: a business with no identity anchor (no domain, location,
-  // phone, email, or LinkedIn) can't be geo-verified against the ICP or
-  // contacted, and researching the bare name matches unrelated businesses
-  // sharing it. Disqualify without spending a Claude call.
+  // Zero-token gates — deterministic disqualifiers that skip the Claude call:
+  // 1) categorically-excluded business (marketing/lead-gen/SaaS vendor,
+  //    agency, food & drink), or
+  // 2) no identity anchor (nothing to verify or contact).
+  const exclusion = excludedBusinessReason({
+    name: lead.companyName,
+    domain: lead.companyDomain,
+    category: lead.industry,
+  });
   const hasIdentityAnchor = Boolean(
     lead.companyDomain || lead.companyLocation || lead.phone || lead.email || lead.linkedinUrl
   );
-  if (!hasIdentityAnchor) {
-    const reasoning =
-      "Auto-disqualified without scoring: no identity anchor (no website domain, location, phone, email, or LinkedIn). Geography, reviews, and site quality are unverifiable, and web research on the bare business name would match multiple unrelated businesses.";
+  const autoDisqualifyReason = exclusion
+    ? `Auto-disqualified without scoring: ${exclusion}. Excluded verticals are not prospects — vendors like this sell to the same businesses Elenos targets.`
+    : !hasIdentityAnchor
+      ? "Auto-disqualified without scoring: no identity anchor (no website domain, location, phone, email, or LinkedIn). Geography, reviews, and site quality are unverifiable, and web research on the bare business name would match multiple unrelated businesses."
+      : null;
+  if (autoDisqualifyReason) {
+    const reasoning = autoDisqualifyReason;
     await prisma.lead.update({
       where: { id: leadId },
       data: {
@@ -1050,7 +1117,9 @@ async function scoreLead(
         icpScoreReasoning: reasoning,
         painSignals: JSON.stringify([]),
         timingScore: "nurture",
-        timingReasoning: "Unidentifiable business — nothing to verify or contact.",
+        timingReasoning: exclusion
+          ? "Excluded category — never a fit."
+          : "Unidentifiable business — nothing to verify or contact.",
         scoredAt: new Date(),
         status: "DISQUALIFIED",
       },

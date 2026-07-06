@@ -17,6 +17,7 @@ import {
   createLeads,
   createLeadsFromApifyDatasetItems,
   enrichSingleLead,
+  excludedBusinessReason,
   getSystemSetting,
   isGoogleMapsActor,
   buildGoogleMapsActorInput,
@@ -360,16 +361,25 @@ async function scoreLead(
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) throw new Error(`Lead ${leadId} not found`);
 
-  // Zero-token gate: a business with no identity anchor (no domain, location,
-  // phone, email, or LinkedIn) can't be geo-verified against the ICP or
-  // contacted, and researching the bare name matches unrelated businesses
-  // sharing it. Disqualify without spending a Claude call.
+  // Zero-token gates — deterministic disqualifiers that skip the Claude call:
+  // 1) categorically-excluded business (marketing/lead-gen/SaaS vendor,
+  //    agency, food & drink), or
+  // 2) no identity anchor (nothing to verify or contact).
+  const exclusion = excludedBusinessReason({
+    name: lead.companyName,
+    domain: lead.companyDomain,
+    category: lead.industry,
+  });
   const hasIdentityAnchor = Boolean(
     lead.companyDomain || lead.companyLocation || lead.phone || lead.email || lead.linkedinUrl
   );
-  if (!hasIdentityAnchor) {
-    const reasoning =
-      "Auto-disqualified without scoring: no identity anchor (no website domain, location, phone, email, or LinkedIn). Geography, reviews, and site quality are unverifiable, and web research on the bare business name would match multiple unrelated businesses.";
+  const autoDisqualifyReason = exclusion
+    ? `Auto-disqualified without scoring: ${exclusion}. Excluded verticals are not prospects — vendors like this sell to the same businesses Elenos targets.`
+    : !hasIdentityAnchor
+      ? "Auto-disqualified without scoring: no identity anchor (no website domain, location, phone, email, or LinkedIn). Geography, reviews, and site quality are unverifiable, and web research on the bare business name would match multiple unrelated businesses."
+      : null;
+  if (autoDisqualifyReason) {
+    const reasoning = autoDisqualifyReason;
     await prisma.lead.update({
       where: { id: leadId },
       data: {
@@ -377,7 +387,9 @@ async function scoreLead(
         icpScoreReasoning: reasoning,
         painSignals: JSON.stringify([]),
         timingScore: "nurture",
-        timingReasoning: "Unidentifiable business — nothing to verify or contact.",
+        timingReasoning: exclusion
+          ? "Excluded category — never a fit."
+          : "Unidentifiable business — nothing to verify or contact.",
         scoredAt: new Date(),
         status: "DISQUALIFIED",
       },
