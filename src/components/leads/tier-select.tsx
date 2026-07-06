@@ -8,9 +8,9 @@ const TIERS = ["A", "B", "C"] as const;
 type Tier = (typeof TIERS)[number];
 
 const ACTIVE_STYLES: Record<Tier, string> = {
-  A: "bg-emerald-600 text-white border-emerald-600",
-  B: "bg-amber-500 text-white border-amber-500",
-  C: "bg-gray-500 text-white border-gray-500",
+  A: "bg-emerald-600 text-white",
+  B: "bg-amber-500 text-white",
+  C: "bg-gray-500 text-white",
 };
 
 interface TierSelectProps {
@@ -55,22 +55,19 @@ export function TierSelect({ leadId, tier: initialTier }: TierSelectProps) {
 
   return (
     <div
-      className="flex items-center gap-1"
+      className="inline-flex shrink-0 items-center divide-x divide-gray-200 self-center overflow-hidden rounded-full border border-gray-200"
       title="Priority tier — becomes the Priority column on the outreach sheet. Click the active tier to clear it."
     >
-      <span className="mr-0.5 text-xs font-medium uppercase text-gray-400">
-        Tier
-      </span>
       {TIERS.map((t) => (
         <button
           key={t}
           type="button"
           onClick={() => save(t)}
           disabled={saving}
-          className={`h-6 w-6 rounded border text-xs font-semibold transition-colors disabled:opacity-60 ${
+          className={`px-2 py-0.5 text-xs font-semibold leading-normal transition-colors disabled:opacity-60 ${
             tier === t
               ? ACTIVE_STYLES[t]
-              : "border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-900"
+              : "bg-white text-gray-400 hover:bg-gray-50 hover:text-gray-700"
           }`}
         >
           {t}
