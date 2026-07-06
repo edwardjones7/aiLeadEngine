@@ -73,7 +73,17 @@ export function EditLeadDialog({ lead }: { lead: EditableLead }) {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Failed to save changes");
+        // Surface field-level validation errors instead of a generic message
+        const fieldErrors = data.details?.fieldErrors as
+          | Record<string, string[]>
+          | undefined;
+        const firstFieldError = fieldErrors
+          ? Object.entries(fieldErrors)
+              .map(([field, msgs]) => `${field}: ${msgs[0]}`)
+              .slice(0, 3)
+              .join(" · ")
+          : null;
+        throw new Error(firstFieldError || data.error || "Failed to save changes");
       }
       setOpen(false);
       router.refresh();

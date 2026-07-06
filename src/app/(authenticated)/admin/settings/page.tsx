@@ -22,6 +22,7 @@ interface SettingsData {
   // API Keys
   apolloApiKey: string;
   anthropicApiKey: string;
+  geminiApiKey: string;
   instantlyApiKey: string;
   closeApiKey: string;
   closeWebhookSecret: string;
@@ -53,6 +54,7 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<SettingsData>({
     apolloApiKey: "",
     anthropicApiKey: "",
+    geminiApiKey: "",
     instantlyApiKey: "",
     closeApiKey: "",
     closeWebhookSecret: "",
@@ -213,6 +215,12 @@ export default function SettingsPage() {
             label="Anthropic API Key"
             settingKey="anthropicApiKey"
             placeholder="sk-ant-..."
+          />
+          <ApiKeyInput
+            id="gemini"
+            label="Gemini API Key"
+            settingKey="geminiApiKey"
+            placeholder="AIza... (free at aistudio.google.com — powers Re-Enrich at zero cost)"
           />
           <ApiKeyInput
             id="instantly"

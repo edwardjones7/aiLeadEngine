@@ -11,33 +11,30 @@ import {
   sanitizeEnrichmentText,
   sanitizeStructuredArray,
 } from "@/lib/services/enrichment-quality";
+import { getSystemSetting } from "@/lib/services/discovery";
+import { callGemini, DEFAULT_GEMINI_MODEL } from "@/lib/services/gemini";
 
 // Vercel serverless function timeout — single enrichment can take 30-60s
 export const maxDuration = 60;
 
-async function enrichWithClaude(
+function parseModelJson(content: string): Record<string, unknown> {
+  try {
+    return JSON.parse(content);
+  } catch {
+    // Try extracting JSON from a markdown code block
+    const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (jsonMatch) {
+      return JSON.parse(jsonMatch[1].trim());
+    }
+    return { raw: content };
+  }
+}
+
+function buildEnrichPrompt(
   lead: Record<string, unknown>,
   researchDocument: string
-): Promise<Record<string, unknown>> {
-  const anthropicApiKey =
-    process.env.ANTHROPIC_API_KEY ||
-    (
-      await prisma.systemSetting.findUnique({
-        where: { key: "anthropicApiKey" },
-        select: { value: true },
-      })
-    )?.value;
-
-  if (!anthropicApiKey) {
-    throw new Error("Anthropic API key not configured");
-  }
-
-  const modelSetting = await prisma.systemSetting.findUnique({
-    where: { key: "claudeModel" },
-  });
-  const model = modelSetting?.value || "claude-sonnet-4-20250514";
-
-  const prompt = `You are a B2B sales research analyst. Analyze ALL the following research data — including web search results, scraped company website content, career page data, and social media activity — to create a comprehensive enrichment profile.
+): string {
+  return `Analyze ALL the following research data — including web search results, scraped company website content, career page data, and social media activity — to create a comprehensive enrichment profile.
 
 Contact: ${lead.firstName} ${lead.lastName}
 Title: ${lead.title || "Unknown"}
@@ -67,6 +64,44 @@ Otherwise, provide a JSON response with these fields:
 - socialHighlights: Array of strings — key social media activity highlights relevant to sales outreach
 
 Return ONLY valid JSON, no markdown.`;
+}
+
+const ENRICH_SYSTEM_PROMPT =
+  "You are a B2B sales research analyst with expertise in multi-source data synthesis.";
+
+/**
+ * Run the enrichment synthesis on the cheapest capable model available:
+ * Gemini 2.5 Flash (free tier) when a Gemini key is configured, otherwise
+ * Claude. A Gemini failure (rate limit, outage) falls back to Claude.
+ */
+async function enrichWithModel(
+  lead: Record<string, unknown>,
+  researchDocument: string
+): Promise<{ enrichment: Record<string, unknown>; model: string }> {
+  const prompt = buildEnrichPrompt(lead, researchDocument);
+
+  const geminiApiKey = await getSystemSetting("geminiApiKey");
+  if (geminiApiKey) {
+    try {
+      const text = await callGemini(geminiApiKey, ENRICH_SYSTEM_PROMPT, prompt, {
+        jsonMode: true,
+      });
+      return { enrichment: parseModelJson(text), model: DEFAULT_GEMINI_MODEL };
+    } catch (error) {
+      console.warn("Gemini enrichment failed — falling back to Claude:", error);
+    }
+  }
+
+  const anthropicApiKey = await getSystemSetting("anthropicApiKey");
+  if (!anthropicApiKey) {
+    throw new Error(
+      geminiApiKey
+        ? "Gemini failed and no Anthropic API key is configured as fallback"
+        : "No Gemini or Anthropic API key configured"
+    );
+  }
+
+  const model = (await getSystemSetting("claudeModel")) || "claude-sonnet-4-20250514";
 
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -78,6 +113,7 @@ Return ONLY valid JSON, no markdown.`;
     body: JSON.stringify({
       model,
       max_tokens: 4096,
+      system: ENRICH_SYSTEM_PROMPT,
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -88,17 +124,7 @@ Return ONLY valid JSON, no markdown.`;
 
   const result = await response.json();
   const content = result.content?.[0]?.text || "{}";
-
-  try {
-    return JSON.parse(content);
-  } catch {
-    // Try extracting JSON from markdown code block
-    const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (jsonMatch) {
-      return JSON.parse(jsonMatch[1].trim());
-    }
-    return { raw: content };
-  }
+  return { enrichment: parseModelJson(content), model };
 }
 
 export async function POST(
@@ -191,9 +217,9 @@ export async function POST(
       });
     }
 
-    // Format all source data and send to Claude
+    // Format all source data and synthesize (Gemini free tier, Claude fallback)
     const researchDocument = formatForClaudeAnalysis(multiSourceData);
-    const enrichment = await enrichWithClaude(
+    const { enrichment, model: enrichModel } = await enrichWithModel(
       lead as unknown as Record<string, unknown>,
       researchDocument
     );
@@ -301,7 +327,7 @@ export async function POST(
     });
 
     // Track enrichment sources in activity
-    const sources: string[] = ["Serper"];
+    const sources: string[] = ["DuckDuckGo"];
     if (multiSourceData.websiteData.pages.length > 0) sources.push("Web Scraping");
     if (multiSourceData.socialData.posts.length > 0) sources.push("Social Intel");
 
@@ -311,7 +337,7 @@ export async function POST(
         userId: session.user.id,
         type: "LEAD_ENRICHED",
         title: "Lead enriched",
-        description: `Enrichment completed for ${lead.firstName} ${lead.lastName} via ${sources.join(" + ")}`,
+        description: `Enrichment completed for ${lead.firstName} ${lead.lastName} via ${sources.join(" + ")} — synthesized by ${enrichModel}`,
       },
     });
 

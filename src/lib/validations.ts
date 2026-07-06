@@ -125,16 +125,9 @@ export const leadCreateSchema = z.object({
 export type LeadCreateInput = z.infer<typeof leadCreateSchema>;
 
 export const leadUpdateSchema = z.object({
-  firstName: z
-    .string()
-    .min(1, "First name is required")
-    .max(100)
-    .optional(),
-  lastName: z
-    .string()
-    .min(1, "Last name is required")
-    .max(100)
-    .optional(),
+  // Owner names are often unknown for local-trade leads — allow empty
+  firstName: z.string().max(100).optional(),
+  lastName: z.string().max(100).optional(),
   email: z
     .string()
     .email("Invalid email address")

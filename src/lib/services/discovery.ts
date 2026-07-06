@@ -196,6 +196,7 @@ export async function getSystemSetting(key: string): Promise<string | null> {
 
   const envKeyMap: Record<string, string> = {
     anthropicApiKey: "ANTHROPIC_API_KEY",
+    geminiApiKey: "GEMINI_API_KEY",
     serperApiKey: "SERPER_API_KEY",
     apolloApiKey: "APOLLO_API_KEY",
     firecrawlApiKey: "FIRECRAWL_API_KEY",
