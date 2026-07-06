@@ -11,6 +11,7 @@ import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
 import { PushToOutreachButton } from "./push-to-outreach-button";
 import { TierBadge } from "./tier-badge";
+import { WebPresencePill } from "./web-presence-pill";
 
 // ============================================================
 // Types
@@ -155,6 +156,9 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
                   Company
                 </th>
                 <th className="px-4 py-3 text-left font-medium text-gray-500">
+                  Web
+                </th>
+                <th className="px-4 py-3 text-left font-medium text-gray-500">
                   Title
                 </th>
                 <th className="px-4 py-3 text-left font-medium text-gray-500">
@@ -177,7 +181,7 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
             {allOnPageSelected && hasMorePages && !allMatchingSelected && (
               <tbody>
                 <tr>
-                  <td colSpan={9} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
+                  <td colSpan={10} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
                     All {leads.length} leads on this page are selected.{" "}
                     <button
                       onClick={selectAllMatching}
@@ -193,7 +197,7 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
             {allMatchingSelected && (
               <tbody>
                 <tr>
-                  <td colSpan={9} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
+                  <td colSpan={10} className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-700">
                     All {selectedIds.size} leads matching this filter are selected.{" "}
                     <button
                       onClick={clearSelection}
@@ -232,6 +236,9 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
                     </td>
                     <td className="px-4 py-3 text-gray-600">
                       {lead.companyName}
+                    </td>
+                    <td className="px-4 py-3">
+                      <WebPresencePill domain={lead.companyDomain} compact />
                     </td>
                     <td className="px-4 py-3 text-gray-500">
                       {lead.title || "---"}
