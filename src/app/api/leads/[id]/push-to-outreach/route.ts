@@ -100,6 +100,7 @@ export async function POST(
           sortOrder: (maxSort._max.sortOrder ?? 0) + 1,
           ...buildProspectData(lead),
           repId: rep?.id ?? null,
+          leadId: lead.id,
         },
       });
     } catch (mirrorError) {

@@ -126,6 +126,7 @@ model Lead {
   enrichmentData      EnrichmentRaw[]
   sequences           Sequence[]
   activities          Activity[]
+  prospects           Prospect[]
 
   @@index([status])
   @@index([icpScore])
@@ -484,11 +485,14 @@ model Prospect {
   rowHeight     Int?      // custom spreadsheet row height in px (Excel-style resize)
   repId         String?   // sales rep whose portal sheet this row belongs to (null = house list)
   rep           SalesRep? @relation(fields: [repId], references: [id], onDelete: SetNull)
+  leadId        String?   // source lead when pushed from /leads — powers the rep's read-only lead view
+  lead          Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   @@index([sortOrder])
   @@index([status])
   @@index([repId])
+  @@index([leadId])
   @@map("prospects")
 }
