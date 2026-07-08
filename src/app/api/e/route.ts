@@ -6,14 +6,17 @@ import { preflight, withCors } from "@/lib/cors";
 export const runtime = "nodejs";
 
 // pageview/cta/calendly/form land in `events`. `click` is element-level
-// ([data-track]). `heartbeat` is presence-only (powers "live now") and is NOT
-// written to `events` to avoid bloat.
+// ([data-track]). `checkout_click`/`course_plug_click` come from the /course
+// and /learn funnels. `heartbeat` is presence-only (powers "live now") and is
+// NOT written to `events` to avoid bloat.
 const ALLOWED_TYPES = new Set([
   "pageview",
   "cta_click",
   "calendly_click",
   "form_submit",
   "click",
+  "checkout_click",
+  "course_plug_click",
   "heartbeat",
 ]);
 
@@ -66,21 +69,23 @@ export async function POST(req: NextRequest) {
   // Refresh live presence on any active signal (pageview or heartbeat).
   if (type === "heartbeat" || type === "pageview") {
     try {
-      await sb
+      const { error } = await sb
         .from("presence")
         .upsert(
           { session_id: sid, last_seen: new Date().toISOString(), path: normalizedPath, country, vid },
           { onConflict: "session_id" }
         );
-    } catch {
-      // best-effort
+      if (error) console.error("[api/e] presence upsert failed:", error.message);
+    } catch (e) {
+      // best-effort — never fail the caller, but leave a trace in the logs
+      console.error("[api/e] presence upsert threw:", e instanceof Error ? e.message : e);
     }
   }
 
   // Heartbeats are presence-only — everything else is a real event.
   if (type !== "heartbeat") {
     try {
-      await sb.from("events").insert({
+      const { error } = await sb.from("events").insert({
         type,
         path: normalizedPath,
         referrer,
@@ -89,8 +94,10 @@ export async function POST(req: NextRequest) {
         country,
         meta,
       });
-    } catch {
+      if (error) console.error("[api/e] events insert failed:", error.message);
+    } catch (e) {
       // Analytics is best-effort — never fail the caller / leak an error.
+      console.error("[api/e] events insert threw:", e instanceof Error ? e.message : e);
     }
   }
 
