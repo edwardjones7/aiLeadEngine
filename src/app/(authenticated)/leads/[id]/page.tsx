@@ -153,143 +153,220 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       </Link>
 
       {/* Lead Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold text-gray-900">
-              {lead.firstName} {lead.lastName}
-            </h1>
-            <Badge variant="secondary">
-              <span
-                className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${statusDef?.color || "bg-gray-400"}`}
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div className="p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex min-w-0 items-start gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#a200ff]/10 text-base font-bold text-[#a200ff]">
+                {(lead.firstName?.[0] || lead.companyName[0] || "?").toUpperCase()}
+                {(lead.lastName?.[0] || lead.companyName[1] || "").toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="break-words text-2xl font-bold tracking-tight text-gray-900">
+                    {lead.firstName} {lead.lastName}
+                  </h1>
+                  <Badge variant="secondary">
+                    <span
+                      className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${statusDef?.color || "bg-gray-400"}`}
+                    />
+                    {statusDef?.label || lead.status}
+                  </Badge>
+                  {getTimingBadge(lead.timingScore)}
+                  <WebPresencePill domain={lead.companyDomain} />
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500">
+                  {lead.title && (
+                    <span className="flex items-center gap-1">
+                      <Briefcase className="h-3.5 w-3.5 shrink-0" />
+                      {lead.title}
+                    </span>
+                  )}
+                  <span className="flex min-w-0 items-center gap-1">
+                    <Building2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="break-words">{lead.companyName}</span>
+                  </span>
+                  {lead.industry && (
+                    <span className="flex items-center gap-1">
+                      <Target className="h-3.5 w-3.5 shrink-0" />
+                      {lead.industry}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <EditLeadDialog
+                lead={{
+                  id: lead.id,
+                  firstName: lead.firstName,
+                  lastName: lead.lastName,
+                  email: lead.email,
+                  phone: lead.phone,
+                  title: lead.title,
+                  companyName: lead.companyName,
+                  companyDomain: lead.companyDomain,
+                  industry: lead.industry,
+                  companyLocation: lead.companyLocation,
+                  companyDescription: lead.companyDescription,
+                  status: lead.status,
+                }}
               />
-              {statusDef?.label || lead.status}
-            </Badge>
-            {getTimingBadge(lead.timingScore)}
-            <WebPresencePill domain={lead.companyDomain} />
-            <div className="flex flex-col items-start gap-1.5 self-center">
+              <PushToOutreachButton
+                leadId={lead.id}
+                alreadyPushed={!!outreachPush}
+              />
+              <ReEnrichButton leadId={lead.id} />
+              <Button variant="outline" size="sm">
+                <Sparkles className="mr-2 h-3.5 w-3.5" />
+                Generate Sequence
+              </Button>
+              <Button size="sm">
+                <Send className="mr-2 h-3.5 w-3.5" />
+                Push to Close
+              </Button>
+              <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700">
+                <X className="mr-2 h-3.5 w-3.5" />
+                Reject
+              </Button>
+            </div>
+          </div>
+
+          {/* Contact row */}
+          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-gray-100 pt-4">
+            {lead.email && (
+              <a
+                href={`mailto:${lead.email}`}
+                className="flex min-w-0 items-center gap-1.5 text-sm text-gray-600 hover:text-[#a200ff]"
+              >
+                <Mail className="h-4 w-4 shrink-0 text-gray-400" />
+                <span className="break-all">{lead.email}</span>
+                {lead.emailVerified && (
+                  <Badge variant="secondary" className="ml-1 shrink-0 text-[10px]">
+                    Verified
+                  </Badge>
+                )}
+              </a>
+            )}
+            {lead.phone && (
+              <a
+                href={`tel:${lead.phone}`}
+                className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-[#a200ff]"
+              >
+                <Phone className="h-4 w-4 shrink-0 text-gray-400" />
+                {lead.phone}
+              </a>
+            )}
+            {lead.linkedinUrl && (
+              <a
+                href={lead.linkedinUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-[#a200ff]"
+              >
+                <Linkedin className="h-4 w-4 shrink-0 text-gray-400" />
+                LinkedIn
+                <ExternalLink className="h-3 w-3 shrink-0" />
+              </a>
+            )}
+            {lead.companyDomain && (
+              <a
+                href={`https://${lead.companyDomain}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-w-0 items-center gap-1.5 text-sm text-gray-600 hover:text-[#a200ff]"
+              >
+                <Globe className="h-4 w-4 shrink-0 text-gray-400" />
+                <span className="break-all">{lead.companyDomain}</span>
+                <ExternalLink className="h-3 w-3 shrink-0" />
+              </a>
+            )}
+            {lead.companyLocation && (
+              <span className="flex items-center gap-1.5 text-sm text-gray-600">
+                <MapPin className="h-4 w-4 shrink-0 text-gray-400" />
+                {lead.companyLocation}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Stat strip */}
+        <div className="grid grid-cols-2 gap-px border-t border-gray-100 bg-gray-100 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="bg-gray-50/60 p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">
+              ICP Score
+            </p>
+            {lead.icpScore != null ? (
+              <>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-gray-900">
+                  {Math.round(lead.icpScore)}
+                  <span className="text-sm font-normal text-gray-400"> / 100</span>
+                </p>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#a200ff]/70 to-[#a200ff]"
+                    style={{ width: `${Math.min(100, Math.max(0, Math.round(lead.icpScore)))}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <p className="mt-1 text-sm text-gray-400">Not scored</p>
+            )}
+          </div>
+          <div className="bg-gray-50/60 p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">
+              Priority Tier
+            </p>
+            <div className="mt-2">
               <TierSelect leadId={lead.id} tier={lead.tier} />
+            </div>
+            <p className="mt-1.5 text-[11px] text-gray-400">
+              Sets outreach sheet priority
+            </p>
+          </div>
+          <div className="bg-gray-50/60 p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">
+              Offer
+            </p>
+            <div className="mt-2">
               <OfferSelect leadId={lead.id} offer={lead.offer} />
             </div>
           </div>
-          <div className="mt-2 flex items-center gap-4 text-sm text-gray-500">
-            {lead.title && (
-              <span className="flex items-center gap-1">
-                <Briefcase className="h-3.5 w-3.5" />
-                {lead.title}
-              </span>
-            )}
-            <span className="flex items-center gap-1">
-              <Building2 className="h-3.5 w-3.5" />
-              {lead.companyName}
-            </span>
-            {lead.icpScore != null && (
-              <span className="flex items-center gap-1">
-                <Target className="h-3.5 w-3.5" />
-                ICP Score: {Math.round(lead.icpScore)}
-              </span>
+          <div className="bg-gray-50/60 p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">
+              Source
+            </p>
+            <p className="mt-1 text-sm font-medium text-gray-900">
+              {lead.source.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
+            </p>
+            <p className="mt-0.5 text-[11px] text-gray-400">
+              Added <LocalTime iso={new Date(lead.createdAt).toISOString()} dateOnly />
+            </p>
+          </div>
+          <div className="bg-gray-50/60 p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">
+              Enrichment
+            </p>
+            {lead.enrichedAt ? (
+              <>
+                <p className="mt-1 text-sm font-medium text-emerald-700">Enriched</p>
+                <p className="mt-0.5 text-[11px] text-gray-400">
+                  <LocalTime iso={new Date(lead.enrichedAt).toISOString()} dateOnly />
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-sm text-gray-400">Not enriched yet</p>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <EditLeadDialog
-            lead={{
-              id: lead.id,
-              firstName: lead.firstName,
-              lastName: lead.lastName,
-              email: lead.email,
-              phone: lead.phone,
-              title: lead.title,
-              companyName: lead.companyName,
-              companyDomain: lead.companyDomain,
-              industry: lead.industry,
-              companyLocation: lead.companyLocation,
-              companyDescription: lead.companyDescription,
-              status: lead.status,
-            }}
-          />
-          <PushToOutreachButton
-            leadId={lead.id}
-            alreadyPushed={!!outreachPush}
-          />
-          <ReEnrichButton leadId={lead.id} />
-          <Button variant="outline" size="sm">
-            <Sparkles className="mr-2 h-3.5 w-3.5" />
-            Generate Sequence
-          </Button>
-          <Button size="sm">
-            <Send className="mr-2 h-3.5 w-3.5" />
-            Push to Close
-          </Button>
-          <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700">
-            <X className="mr-2 h-3.5 w-3.5" />
-            Reject
-          </Button>
-        </div>
       </div>
-
-      {/* Contact Info Bar */}
-      <Card className="border-gray-200 shadow-sm">
-        <CardContent className="flex flex-wrap items-center gap-6 p-4">
-          {lead.email && (
-            <a
-              href={`mailto:${lead.email}`}
-              className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-blue-600"
-            >
-              <Mail className="h-4 w-4 text-gray-400" />
-              {lead.email}
-              {lead.emailVerified && (
-                <Badge variant="secondary" className="ml-1 text-[10px]">
-                  Verified
-                </Badge>
-              )}
-            </a>
-          )}
-          {lead.phone && (
-            <span className="flex items-center gap-1.5 text-sm text-gray-600">
-              <Phone className="h-4 w-4 text-gray-400" />
-              {lead.phone}
-            </span>
-          )}
-          {lead.linkedinUrl && (
-            <a
-              href={lead.linkedinUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-blue-600"
-            >
-              <Linkedin className="h-4 w-4 text-gray-400" />
-              LinkedIn
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-          {lead.companyDomain && (
-            <a
-              href={`https://${lead.companyDomain}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-blue-600"
-            >
-              <Globe className="h-4 w-4 text-gray-400" />
-              {lead.companyDomain}
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-          {lead.companyLocation && (
-            <span className="flex items-center gap-1.5 text-sm text-gray-600">
-              <MapPin className="h-4 w-4 text-gray-400" />
-              {lead.companyLocation}
-            </span>
-          )}
-        </CardContent>
-      </Card>
 
       {/* Notes */}
       <LeadNotes leadId={lead.id} initialNotes={lead.notes || ""} />
 
       {/* Tabbed Content */}
       <Tabs defaultValue="intelligence" className="space-y-4">
-        <TabsList>
+        <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="intelligence">Intelligence</TabsTrigger>
           <TabsTrigger value="sequences">
             Sequences ({lead.sequences.length})
@@ -302,7 +379,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
 
         {/* Intelligence Tab */}
         <TabsContent value="intelligence" className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 [&>*]:min-w-0">
             {/* Company Brief */}
             <Card className="border-gray-200 shadow-sm">
               <CardHeader className="pb-3">
@@ -313,7 +390,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               </CardHeader>
               <CardContent>
                 {lead.companyBrief ? (
-                  <p className="text-sm leading-relaxed text-gray-600">
+                  <p className="break-words text-sm leading-relaxed text-gray-600">
                     {lead.companyBrief}
                   </p>
                 ) : (
@@ -344,7 +421,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               </CardHeader>
               <CardContent>
                 {lead.contactBrief ? (
-                  <p className="text-sm leading-relaxed text-gray-600">
+                  <p className="break-words text-sm leading-relaxed text-gray-600">
                     {lead.contactBrief}
                   </p>
                 ) : (
@@ -365,7 +442,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-sm leading-relaxed text-gray-600">
+                  <p className="break-words text-sm leading-relaxed text-gray-600">
                     {lead.recommendedAngle}
                   </p>
                 </CardContent>
@@ -382,7 +459,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-sm leading-relaxed text-gray-600">
+                  <p className="break-words text-sm leading-relaxed text-gray-600">
                     {lead.competitiveIntel}
                   </p>
                 </CardContent>
@@ -465,7 +542,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-sm leading-relaxed text-gray-600">
+                  <p className="break-words text-sm leading-relaxed text-gray-600">
                     {lead.icpScoreReasoning}
                   </p>
                 </CardContent>
@@ -712,7 +789,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               <CardTitle className="text-base">Lead Record</CardTitle>
             </CardHeader>
             <CardContent>
-              <pre className="max-h-96 overflow-auto rounded-lg bg-gray-50 p-4 text-xs text-gray-600">
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-gray-50 p-4 text-xs text-gray-600">
                 {JSON.stringify(
                   {
                     id: lead.id,
@@ -766,7 +843,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                     <p className="mt-1 text-xs text-gray-500">
                       Query: {data.query}
                     </p>
-                    <pre className="mt-2 max-h-32 overflow-auto text-xs text-gray-500">
+                    <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs text-gray-500">
                       {data.rawData.slice(0, 500)}
                       {data.rawData.length > 500 ? "..." : ""}
                     </pre>
