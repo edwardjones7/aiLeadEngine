@@ -153,7 +153,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       </Link>
 
       {/* Lead Header */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-card shadow-sm">
         <div className="p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-4">
