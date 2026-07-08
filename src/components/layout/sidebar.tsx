@@ -69,6 +69,7 @@ const websiteNavItems: NavItem[] = [
 
 const adminNavItems: NavItem[] = [
   { label: "Team", href: "/admin/team", icon: UserCog },
+  { label: "Sales Reps", href: "/admin/reps", icon: PhoneOutgoing },
   { label: "ICP Config", href: "/admin/icp", icon: Target },
   { label: "Triggers", href: "/admin/triggers", icon: Zap },
   { label: "Frameworks", href: "/admin/frameworks", icon: FileText },

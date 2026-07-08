@@ -37,6 +37,7 @@ interface ColumnDef {
 
 const COLUMNS: ColumnDef[] = [
   { key: "status", label: "Status", type: "select", width: "w-28", options: PROSPECT_STATUS_OPTIONS },
+  { key: "repId", label: "Rep", type: "select", width: "w-32" },
   { key: "businessName", label: "Business Name", type: "text", width: "min-w-[200px]" },
   { key: "ownerContact", label: "Owner/Contact", type: "text", width: "min-w-[130px]" },
   { key: "phone", label: "Phone", type: "text", width: "min-w-[140px]" },
@@ -72,16 +73,32 @@ function displayValue(row: ProspectRow, col: ColumnDef): string {
   return String(v);
 }
 
+interface RepOption {
+  id: string;
+  name: string;
+  status: string;
+}
+
 interface OutreachTableClientProps {
   prospects: ProspectRow[];
+  reps: RepOption[];
   isAdmin: boolean;
 }
 
-export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientProps) {
+/** Rep filter values: "all" | "house" | a rep id */
+const REP_FILTER_ALL = "all";
+const REP_FILTER_HOUSE = "house";
+
+export function OutreachTableClient({ prospects, reps, isAdmin }: OutreachTableClientProps) {
   const [rows, setRows] = useState<ProspectRow[]>(prospects);
   const [editing, setEditing] = useState<{ rowId: string; colKey: EditableKey } | null>(null);
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
+  const [repFilter, setRepFilter] = useState(REP_FILTER_ALL);
+  const repNameById = useMemo(
+    () => new Map(reps.map((r) => [r.id, r.name])),
+    [reps]
+  );
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -112,15 +129,21 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
   }, [contextMenu]);
 
   const filteredRows = useMemo(() => {
+    let result = rows;
+    if (repFilter === REP_FILTER_HOUSE) {
+      result = result.filter((row) => !row.repId);
+    } else if (repFilter !== REP_FILTER_ALL) {
+      result = result.filter((row) => row.repId === repFilter);
+    }
     const q = search.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((row) =>
+    if (!q) return result;
+    return result.filter((row) =>
       SEARCH_KEYS.some((key) => {
         const v = row[key];
         return v !== null && v !== undefined && String(v).toLowerCase().includes(q);
       })
     );
-  }, [rows, search]);
+  }, [rows, search, repFilter]);
 
   function startEditing(row: ProspectRow, col: ColumnDef) {
     skipBlurRef.current = false;
@@ -232,10 +255,15 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
 
   async function addProspect() {
     try {
+      // When a rep's sheet is filtered, new rows land on that sheet
+      const repId =
+        repFilter !== REP_FILTER_ALL && repFilter !== REP_FILTER_HOUSE
+          ? repFilter
+          : undefined;
       const res = await fetch("/api/prospects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(repId ? { repId } : {}),
       });
       if (!res.ok) throw new Error(`Create failed (${res.status})`);
       const created: ProspectRow = await res.json();
@@ -333,6 +361,30 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
       onKeyDown: (e: React.KeyboardEvent) => handleKeyDown(e, row.id, col),
     };
 
+    if (col.key === "repId") {
+      return (
+        <select
+          {...common}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            skipBlurRef.current = true;
+            void commit(row.id, col, e.target.value);
+            setEditing(null);
+          }}
+          className="h-7 w-full rounded border border-blue-500 bg-surface px-1 text-xs text-gray-900 focus:outline-none"
+        >
+          <option value="">House list</option>
+          {reps.map((rep) => (
+            <option key={rep.id} value={rep.id}>
+              {rep.name}
+              {rep.status === "DISABLED" ? " (disabled)" : ""}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
     if (col.type === "select") {
       const options = [...(col.options ?? [])];
       if (draft && !options.includes(draft)) options.push(draft);
@@ -382,6 +434,14 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
   function renderIdle(row: ProspectRow, col: ColumnDef) {
     const value = displayValue(row, col);
 
+    if (col.key === "repId") {
+      if (!value) return <span className="text-gray-300">—</span>;
+      return (
+        <span className="block truncate">
+          {repNameById.get(value) ?? "Unknown rep"}
+        </span>
+      );
+    }
     if (col.key === "status" && value) {
       return (
         <Badge variant="outline" className={cn("text-[10px]", PROSPECT_STATUS_BADGE[value] ?? "text-gray-500 border-gray-200")}>
@@ -425,14 +485,33 @@ export function OutreachTableClient({ prospects, isAdmin }: OutreachTableClientP
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3">
-        <div className="relative w-72">
-          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search prospects…"
-            className="pl-8"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative w-72">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search prospects…"
+              className="pl-8"
+            />
+          </div>
+          {reps.length > 0 && (
+            <select
+              value={repFilter}
+              onChange={(e) => setRepFilter(e.target.value)}
+              className="h-9 rounded-md border border-gray-200 bg-surface px-2 text-sm text-gray-700 focus:outline-none"
+              title="Filter by rep sheet"
+            >
+              <option value={REP_FILTER_ALL}>All sheets</option>
+              <option value={REP_FILTER_HOUSE}>House list</option>
+              {reps.map((rep) => (
+                <option key={rep.id} value={rep.id}>
+                  {rep.name}
+                  {rep.status === "DISABLED" ? " (disabled)" : ""}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-gray-400">

@@ -5,6 +5,29 @@ import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { FileSpreadsheet, Loader2, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+interface RepOption {
+  id: string;
+  name: string;
+}
+
+// Sentinel for the unassigned/house sheet (Radix Select can't use "")
+const HOUSE = "__house__";
 
 interface PushToOutreachButtonProps {
   leadId: string;
@@ -21,15 +44,18 @@ export function PushToOutreachButton({
 }: PushToOutreachButtonProps) {
   const [loading, setLoading] = useState(false);
   const [pushed, setPushed] = useState(alreadyPushed);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [reps, setReps] = useState<RepOption[] | null>(null);
+  const [selectedRep, setSelectedRep] = useState<string>(HOUSE);
   const router = useRouter();
 
-  const push = async (force = false) => {
+  const push = async (repId: string | null, force = false) => {
     setLoading(true);
     try {
       const res = await fetch(`/api/leads/${leadId}/push-to-outreach`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force }),
+        body: JSON.stringify({ force, repId: repId || undefined }),
       });
       const data = await res.json();
 
@@ -43,7 +69,7 @@ export function PushToOutreachButton({
             `This lead was already pushed to the outreach sheet (${pushedAt}). Push again as a new row?`
           )
         ) {
-          await push(true);
+          await push(repId, true);
         }
         return;
       }
@@ -54,7 +80,13 @@ export function PushToOutreachButton({
       }
 
       setPushed(true);
-      toast.success("Lead added to the outreach sheet");
+      setDialogOpen(false);
+      const repName = reps?.find((r) => r.id === repId)?.name;
+      toast.success(
+        repName
+          ? `Lead added to ${repName}'s outreach sheet`
+          : "Lead added to the outreach sheet"
+      );
       router.refresh();
     } catch {
       toast.error("Network error while pushing to outreach sheet");
@@ -63,45 +95,65 @@ export function PushToOutreachButton({
     }
   };
 
-  if (compact) {
-    return (
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={(e) => {
-          // The compact button can sit inside a linked card/row
-          e.preventDefault();
-          e.stopPropagation();
-          push();
-        }}
-        disabled={loading}
-        title={
-          pushed
-            ? "Already on the outreach sheet — click to push again"
-            : "Push to outreach sheet for cold calling"
-        }
-        className={`h-7 w-7 p-0 ${
-          pushed
-            ? "text-emerald-600 hover:text-emerald-700"
-            : "text-gray-400 hover:text-gray-700"
-        }`}
-      >
-        {loading ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : pushed ? (
-          <Check className="h-3.5 w-3.5" />
-        ) : (
-          <FileSpreadsheet className="h-3.5 w-3.5" />
-        )}
-      </Button>
-    );
-  }
+  /** Load reps once; skip the picker entirely when there are none. */
+  const start = async () => {
+    let available = reps;
+    if (available === null) {
+      setLoading(true);
+      try {
+        const res = await fetch("/api/reps");
+        available = res.ok ? await res.json() : [];
+      } catch {
+        available = [];
+      } finally {
+        setLoading(false);
+      }
+      setReps(available);
+    }
 
-  return (
+    if (!available || available.length === 0) {
+      await push(null);
+      return;
+    }
+    setSelectedRep(HOUSE);
+    setDialogOpen(true);
+  };
+
+  const trigger = compact ? (
+    <Button
+      size="sm"
+      variant="ghost"
+      onClick={(e) => {
+        // The compact button can sit inside a linked card/row
+        e.preventDefault();
+        e.stopPropagation();
+        void start();
+      }}
+      disabled={loading}
+      title={
+        pushed
+          ? "Already on the outreach sheet — click to push again"
+          : "Push to outreach sheet for cold calling"
+      }
+      className={`h-7 w-7 p-0 ${
+        pushed
+          ? "text-emerald-600 hover:text-emerald-700"
+          : "text-gray-400 hover:text-gray-700"
+      }`}
+    >
+      {loading ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+      ) : pushed ? (
+        <Check className="h-3.5 w-3.5" />
+      ) : (
+        <FileSpreadsheet className="h-3.5 w-3.5" />
+      )}
+    </Button>
+  ) : (
     <Button
       variant="outline"
       size="sm"
-      onClick={() => push()}
+      onClick={() => void start()}
       disabled={loading}
       className={pushed ? "border-emerald-200 text-emerald-700 hover:bg-emerald-50" : ""}
     >
@@ -114,5 +166,59 @@ export function PushToOutreachButton({
       )}
       {pushed ? "On Call List" : "Push to Outreach"}
     </Button>
+  );
+
+  return (
+    <>
+      {trigger}
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent
+          className="sm:max-w-sm"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <DialogHeader>
+            <DialogTitle>Push to Outreach</DialogTitle>
+            <DialogDescription>
+              Pick which sheet this lead lands on.
+            </DialogDescription>
+          </DialogHeader>
+          <Select value={selectedRep} onValueChange={setSelectedRep}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={HOUSE}>House list (unassigned)</SelectItem>
+              {(reps ?? []).map((rep) => (
+                <SelectItem key={rep.id} value={rep.id}>
+                  {rep.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() =>
+                void push(selectedRep === HOUSE ? null : selectedRep)
+              }
+              disabled={loading}
+            >
+              {loading ? (
+                <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="mr-2 h-3.5 w-3.5" />
+              )}
+              Push
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

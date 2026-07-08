@@ -432,6 +432,7 @@ const prospectFields = {
   nextStepDate: prospectDateString,
   activityNotes: prospectString(5000),
   rowHeight: z.number().int().min(24).max(600).nullable().optional(),
+  repId: z.string().trim().max(50).nullable().optional(),
 };
 
 export const prospectCreateSchema = z.object(prospectFields);

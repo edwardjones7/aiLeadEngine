@@ -20,6 +20,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (parsed.data.repId) {
+      const rep = await prisma.salesRep.findUnique({
+        where: { id: parsed.data.repId },
+        select: { id: true },
+      });
+      if (!rep) {
+        return NextResponse.json({ error: "Unknown rep" }, { status: 400 });
+      }
+    }
+
     const maxSort = await prisma.prospect.aggregate({
       _max: { sortOrder: true },
     });

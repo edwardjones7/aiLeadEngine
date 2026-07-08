@@ -293,7 +293,35 @@ priority derived from the ICP score (A ≥ 80, B ≥ 65), and prospect notes fro
 the recommended angle/score reasoning. Duplicate pushes are blocked unless
 confirmed in the UI.
 
-## 13. Final Verification Checklist
+## 13. Sales Rep Sheets in the Portal (portal.elenos.ai)
+
+Sales reps get their own outreach sheet, worked from the client portal. The
+rows live in this app's `Prospect` table (`repId` column); the portal reads
+and writes them server-to-server through `/api/portal/*`.
+
+Setup:
+1. **Shared secret.** Generate one long random string. Set it as
+   `PORTAL_API_SECRET` here (env var or `Admin > Settings`) and as
+   `LEAD_ENGINE_PORTAL_SECRET` in the portal app (`ElenosWebsite/web`).
+   The portal also needs `LEAD_ENGINE_URL` (this app's deployed origin,
+   e.g. `https://admin.elenos.ai`).
+2. **Supabase.** Run the `reps` table block from `ElenosWebsite/web/lib/schema.sql`
+   in the Supabase SQL editor (one-time).
+3. **Add the rep twice, same email.** In this app: `Admin > Sales Reps` (name +
+   email). In the portal admin: `Reps > Invite a rep` — this sends their
+   Supabase magic-link invite. The email is the join key between the two.
+4. **Assign leads.** "Push to Outreach" on a lead now asks which sheet the
+   row lands on (house list or a rep). The Outreach page has a per-rep filter,
+   and each row's Rep column can be reassigned inline.
+
+Reps sign into portal.elenos.ai and land on `/portal/outreach`: their rows,
+the prospect brief, and a "log a touch" form (channel, outcome, objection,
+next step, notes). Their writes go straight into the `Prospect` row, so
+activity shows up live on the Outreach page here. Reps can only reach rows
+assigned to them and can only write activity columns — business/contact
+fields and priorities stay admin-controlled.
+
+## 14. Final Verification Checklist
 
 Run these checks before class/demo:
 1. Login works with admin credentials.
@@ -305,7 +333,7 @@ Run these checks before class/demo:
 7. Optional: Close sync + webhook ingestion works.
 8. Optional: Cron routes execute without auth errors.
 
-## 14. Safe Sharing Rules for Students
+## 15. Safe Sharing Rules for Students
 
 1. Never commit `.env` or `.env.local`.
 2. Never paste full API keys in chats/screenshots.
@@ -316,7 +344,7 @@ Run these checks before class/demo:
 - `node_modules`
 - `.vercel`
 
-## 15. Quick Troubleshooting
+## 16. Quick Troubleshooting
 
 | Symptom | Most likely cause | Fix |
 |---|---|---|

@@ -12,9 +12,15 @@ export default async function OutreachPage() {
     redirect("/login");
   }
 
-  const prospects = await prisma.prospect.findMany({
-    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-  });
+  const [prospects, reps] = await Promise.all([
+    prisma.prospect.findMany({
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    }),
+    prisma.salesRep.findMany({
+      select: { id: true, name: true, status: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
 
   return (
     <div className="space-y-6">
@@ -27,6 +33,7 @@ export default async function OutreachPage() {
 
       <OutreachTableClient
         prospects={prospects.map(serializeProspect)}
+        reps={reps}
         isAdmin={session.user.role === "ADMIN"}
       />
     </div>

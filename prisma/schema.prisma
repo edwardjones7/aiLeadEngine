@@ -439,6 +439,22 @@ model SystemSetting {
 // MANUAL OUTREACH PROSPECTS (imported from Elenos Outreach.xlsx)
 // ============================================================
 
+// External sales rep who works an outreach sheet from portal.elenos.ai.
+// Reps are NOT app Users — they authenticate in the portal (Supabase magic
+// link) and reach their rows through /api/portal/* with the shared secret.
+model SalesRep {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique // lowercased; matched against the portal login email
+  status    String   @default("ACTIVE") // ACTIVE | DISABLED
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  prospects Prospect[]
+
+  @@map("sales_reps")
+}
+
 model Prospect {
   id            String    @id @default(cuid())
   sortOrder     Int       // spreadsheet row order; new rows append at max+1
@@ -466,10 +482,13 @@ model Prospect {
   nextStepDate  DateTime?
   activityNotes String?
   rowHeight     Int?      // custom spreadsheet row height in px (Excel-style resize)
+  repId         String?   // sales rep whose portal sheet this row belongs to (null = house list)
+  rep           SalesRep? @relation(fields: [repId], references: [id], onDelete: SetNull)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   @@index([sortOrder])
   @@index([status])
+  @@index([repId])
   @@map("prospects")
 }

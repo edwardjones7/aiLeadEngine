@@ -41,11 +41,27 @@ export async function POST(
     }
 
     let force = false;
+    let repId: string | null = null;
     try {
       const body = await request.json();
       force = body?.force === true;
+      if (typeof body?.repId === "string" && body.repId) repId = body.repId;
     } catch {
       // No body — default behavior
+    }
+
+    let rep: { id: string; name: string } | null = null;
+    if (repId) {
+      rep = await prisma.salesRep.findFirst({
+        where: { id: repId, status: "ACTIVE" },
+        select: { id: true, name: true },
+      });
+      if (!rep) {
+        return NextResponse.json(
+          { error: "Selected rep not found or disabled" },
+          { status: 400 }
+        );
+      }
     }
 
     // Guard against pushing the same lead onto the call list twice
@@ -83,6 +99,7 @@ export async function POST(
         data: {
           sortOrder: (maxSort._max.sortOrder ?? 0) + 1,
           ...buildProspectData(lead),
+          repId: rep?.id ?? null,
         },
       });
     } catch (mirrorError) {
@@ -95,8 +112,10 @@ export async function POST(
         userId: session.user.id,
         type: OUTREACH_PUSH_ACTIVITY_TYPE,
         title: "Pushed to outreach sheet",
-        description: `${lead.companyName} added to the cold-calling prospects list`,
-        metadata: JSON.stringify({ repush: !!existingPush }),
+        description: rep
+          ? `${lead.companyName} added to ${rep.name}'s outreach sheet`
+          : `${lead.companyName} added to the cold-calling prospects list`,
+        metadata: JSON.stringify({ repush: !!existingPush, repId: rep?.id ?? null }),
       },
     });
 

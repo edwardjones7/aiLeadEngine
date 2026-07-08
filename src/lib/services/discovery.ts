@@ -205,6 +205,7 @@ export async function getSystemSetting(key: string): Promise<string | null> {
     apifyApiKey: "APIFY_API_TOKEN",
     outreachSheetWebhookUrl: "OUTREACH_SHEET_WEBHOOK_URL",
     outreachSheetSecret: "OUTREACH_SHEET_SECRET",
+    portalApiSecret: "PORTAL_API_SECRET",
   };
 
   const envKey = envKeyMap[key];

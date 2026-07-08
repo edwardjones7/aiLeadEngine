@@ -31,6 +31,16 @@ export async function PATCH(
       return NextResponse.json({ error: "Prospect not found" }, { status: 404 });
     }
 
+    if (parsed.data.repId) {
+      const rep = await prisma.salesRep.findUnique({
+        where: { id: parsed.data.repId },
+        select: { id: true },
+      });
+      if (!rep) {
+        return NextResponse.json({ error: "Unknown rep" }, { status: 400 });
+      }
+    }
+
     const prospect = await prisma.prospect.update({
       where: { id: params.id },
       data: toPrismaProspectData(parsed.data),
