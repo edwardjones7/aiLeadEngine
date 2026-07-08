@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { DeleteRowButton } from "@/components/shared/delete-row-button";
+import { LocalTime } from "@/components/shared/local-time";
 import { Mail, Clock, Magnet, AlertCircle, Megaphone, Route } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -119,7 +120,7 @@ export default async function FunnelPage() {
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1 text-xs text-gray-400">
                   <Clock className="h-3 w-3" />
-                  {new Date(l.created_at).toLocaleString()}
+                  <LocalTime iso={l.created_at} />
                 </span>
                 <DeleteRowButton endpoint={`/api/admin/leads/${l.id}`} label={`lead from ${l.email}`} />
               </div>

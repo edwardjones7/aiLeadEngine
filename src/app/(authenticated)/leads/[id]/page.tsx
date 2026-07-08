@@ -26,6 +26,7 @@ import {
   Share2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { LocalTime } from "@/components/shared/local-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -653,7 +654,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                         </p>
                       </div>
                       <span className="text-xs text-gray-400">
-                        {new Date(seq.createdAt).toLocaleDateString()}
+                        <LocalTime iso={new Date(seq.createdAt).toISOString()} dateOnly />
                       </span>
                     </div>
                   </CardContent>
@@ -693,7 +694,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                           </p>
                         )}
                         <p className="mt-1 text-xs text-gray-400">
-                          {new Date(activity.createdAt).toLocaleString()}
+                          <LocalTime iso={new Date(activity.createdAt).toISOString()} />
                         </p>
                       </div>
                     </div>
@@ -759,7 +760,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                         {data.source}
                       </Badge>
                       <span className="text-xs text-gray-400">
-                        {new Date(data.createdAt).toLocaleString()}
+                        <LocalTime iso={new Date(data.createdAt).toISOString()} />
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-gray-500">

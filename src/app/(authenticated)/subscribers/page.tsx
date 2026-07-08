@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { DeleteRowButton } from "@/components/shared/delete-row-button";
+import { LocalTime } from "@/components/shared/local-time";
 import { AtSign, Download, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -124,7 +125,7 @@ export default async function SubscribersPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right text-gray-500">
-                        {new Date(s.created_at).toLocaleDateString()}
+                        <LocalTime iso={s.created_at} dateOnly />
                       </TableCell>
                       <TableCell className="text-right">
                         <DeleteRowButton endpoint={`/api/admin/subscribers/${s.id}`} label="this subscriber" />

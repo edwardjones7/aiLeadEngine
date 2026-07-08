@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { getAnalytics, getLiveVisitors, type Range } from "@/lib/analytics";
 import { StatCard } from "@/components/shared/stat-card";
+import { LocalTime } from "@/components/shared/local-time";
 import { AnalyticsChart } from "@/components/website/analytics-chart";
 import { LiveNow } from "@/components/website/live-now";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -211,7 +212,7 @@ export default async function WebAnalyticsPage({
                       <TableCell className="font-medium text-gray-900">{e.path}</TableCell>
                       <TableCell className="text-gray-500">{e.country ?? "—"}</TableCell>
                       <TableCell className="text-right text-gray-500">
-                        {new Date(e.occurred_at).toLocaleString()}
+                        <LocalTime iso={e.occurred_at} />
                       </TableCell>
                     </TableRow>
                   );
