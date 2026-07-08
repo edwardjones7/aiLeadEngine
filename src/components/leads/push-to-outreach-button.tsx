@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
-import { FileSpreadsheet, Loader2, Check } from "lucide-react";
+import { FileSpreadsheet, Loader2, Check, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -26,9 +26,6 @@ interface RepOption {
   name: string;
 }
 
-// Sentinel for the unassigned/house sheet (Radix Select can't use "")
-const HOUSE = "__house__";
-
 interface PushToOutreachButtonProps {
   leadId: string;
   /** Whether this lead already has an outreach-sheet push logged */
@@ -37,6 +34,11 @@ interface PushToOutreachButtonProps {
   compact?: boolean;
 }
 
+/**
+ * Two side-by-side actions:
+ *  - "Push to Outreach" — straight onto the house list (Eddie's sheet).
+ *  - "Push to Team" — pick which rep's portal sheet the lead lands on.
+ */
 export function PushToOutreachButton({
   leadId,
   alreadyPushed = false,
@@ -46,7 +48,7 @@ export function PushToOutreachButton({
   const [pushed, setPushed] = useState(alreadyPushed);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [reps, setReps] = useState<RepOption[] | null>(null);
-  const [selectedRep, setSelectedRep] = useState<string>(HOUSE);
+  const [selectedRep, setSelectedRep] = useState<string>("");
   const router = useRouter();
 
   const push = async (repId: string | null, force = false) => {
@@ -95,8 +97,8 @@ export function PushToOutreachButton({
     }
   };
 
-  /** Load reps once; skip the picker entirely when there are none. */
-  const start = async () => {
+  /** Open the team dialog, loading the rep list once. */
+  const openTeamPush = async () => {
     let available = reps;
     if (available === null) {
       setLoading(true);
@@ -112,74 +114,101 @@ export function PushToOutreachButton({
     }
 
     if (!available || available.length === 0) {
-      await push(null);
+      toast.error("No reps yet — add them under Admin > Sales Reps");
       return;
     }
-    setSelectedRep(HOUSE);
+    setSelectedRep(available[0].id);
     setDialogOpen(true);
   };
 
-  const trigger = compact ? (
-    <Button
-      size="sm"
-      variant="ghost"
-      onClick={(e) => {
-        // The compact button can sit inside a linked card/row
-        e.preventDefault();
-        e.stopPropagation();
-        void start();
-      }}
-      disabled={loading}
-      title={
-        pushed
-          ? "Already on the outreach sheet — click to push again"
-          : "Push to outreach sheet for cold calling"
-      }
-      className={`h-7 w-7 p-0 ${
-        pushed
-          ? "text-emerald-600 hover:text-emerald-700"
-          : "text-gray-400 hover:text-gray-700"
-      }`}
-    >
-      {loading ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : pushed ? (
-        <Check className="h-3.5 w-3.5" />
-      ) : (
-        <FileSpreadsheet className="h-3.5 w-3.5" />
-      )}
-    </Button>
+  const buttons = compact ? (
+    <span className="inline-flex items-center">
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={(e) => {
+          // The compact buttons can sit inside a linked card/row
+          e.preventDefault();
+          e.stopPropagation();
+          void push(null);
+        }}
+        disabled={loading}
+        title={
+          pushed
+            ? "Already on the outreach sheet — click to push again"
+            : "Push to outreach sheet for cold calling"
+        }
+        className={`h-7 w-7 p-0 ${
+          pushed
+            ? "text-emerald-600 hover:text-emerald-700"
+            : "text-gray-400 hover:text-gray-700"
+        }`}
+      >
+        {loading ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : pushed ? (
+          <Check className="h-3.5 w-3.5" />
+        ) : (
+          <FileSpreadsheet className="h-3.5 w-3.5" />
+        )}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void openTeamPush();
+        }}
+        disabled={loading}
+        title="Push to a team member's sheet"
+        className="h-7 w-7 p-0 text-gray-400 hover:text-gray-700"
+      >
+        <Users className="h-3.5 w-3.5" />
+      </Button>
+    </span>
   ) : (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => void start()}
-      disabled={loading}
-      className={pushed ? "border-emerald-200 text-emerald-700 hover:bg-emerald-50" : ""}
-    >
-      {loading ? (
-        <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-      ) : pushed ? (
-        <Check className="mr-2 h-3.5 w-3.5" />
-      ) : (
-        <FileSpreadsheet className="mr-2 h-3.5 w-3.5" />
-      )}
-      {pushed ? "On Call List" : "Push to Outreach"}
-    </Button>
+    <span className="inline-flex items-center gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void push(null)}
+        disabled={loading}
+        className={pushed ? "border-emerald-200 text-emerald-700 hover:bg-emerald-50" : ""}
+      >
+        {loading ? (
+          <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+        ) : pushed ? (
+          <Check className="mr-2 h-3.5 w-3.5" />
+        ) : (
+          <FileSpreadsheet className="mr-2 h-3.5 w-3.5" />
+        )}
+        {pushed ? "On Call List" : "Push to Outreach"}
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void openTeamPush()}
+        disabled={loading}
+      >
+        <Users className="mr-2 h-3.5 w-3.5" />
+        Push to Team
+      </Button>
+    </span>
   );
 
   return (
     <>
-      {trigger}
+      {buttons}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent
           className="sm:max-w-sm"
           onClick={(e) => e.stopPropagation()}
         >
           <DialogHeader>
-            <DialogTitle>Push to Outreach</DialogTitle>
+            <DialogTitle>Push to Team</DialogTitle>
             <DialogDescription>
-              Pick which sheet this lead lands on.
+              Pick whose sheet this lead lands on.
             </DialogDescription>
           </DialogHeader>
           <Select value={selectedRep} onValueChange={setSelectedRep}>
@@ -187,7 +216,6 @@ export function PushToOutreachButton({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={HOUSE}>House list (unassigned)</SelectItem>
               {(reps ?? []).map((rep) => (
                 <SelectItem key={rep.id} value={rep.id}>
                   {rep.name}
@@ -204,15 +232,13 @@ export function PushToOutreachButton({
               Cancel
             </Button>
             <Button
-              onClick={() =>
-                void push(selectedRep === HOUSE ? null : selectedRep)
-              }
-              disabled={loading}
+              onClick={() => void push(selectedRep)}
+              disabled={loading || !selectedRep}
             >
               {loading ? (
                 <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
               ) : (
-                <FileSpreadsheet className="mr-2 h-3.5 w-3.5" />
+                <Users className="mr-2 h-3.5 w-3.5" />
               )}
               Push
             </Button>
