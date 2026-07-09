@@ -26,7 +26,7 @@ export async function GET(request: Request) {
     }
 
     const prospects = await prisma.prospect.findMany({
-      where: { repId: rep.id },
+      where: { repId: rep.id, hiddenFromRep: false },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     });
 

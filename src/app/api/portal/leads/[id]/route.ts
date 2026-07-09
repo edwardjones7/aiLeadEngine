@@ -38,9 +38,9 @@ export async function GET(
       );
     }
 
-    // Ownership: the lead must be linked to one of this rep's sheet rows
+    // Ownership: the lead must be linked to one of this rep's VISIBLE rows
     const owned = await prisma.prospect.findFirst({
-      where: { repId: rep.id, leadId: params.id },
+      where: { repId: rep.id, leadId: params.id, hiddenFromRep: false },
       select: { id: true },
     });
     if (!owned) {

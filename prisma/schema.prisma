@@ -487,6 +487,7 @@ model Prospect {
   rep           SalesRep? @relation(fields: [repId], references: [id], onDelete: SetNull)
   leadId        String?   // source lead when pushed from /leads — powers the rep's read-only lead view
   lead          Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  hiddenFromRep Boolean   @default(false) // revoked from the rep's portal view; the row itself stays
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 

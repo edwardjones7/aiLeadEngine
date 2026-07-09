@@ -75,9 +75,9 @@ export async function PATCH(
 
     const prospect = await prisma.prospect.findUnique({
       where: { id: params.id },
-      select: { id: true, repId: true },
+      select: { id: true, repId: true, hiddenFromRep: true },
     });
-    if (!prospect || prospect.repId !== rep.id) {
+    if (!prospect || prospect.repId !== rep.id || prospect.hiddenFromRep) {
       return NextResponse.json({ error: "Row not found" }, { status: 404 });
     }
 
