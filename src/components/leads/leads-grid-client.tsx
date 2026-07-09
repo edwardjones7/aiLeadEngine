@@ -16,6 +16,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
 import { PushToOutreachButton } from "./push-to-outreach-button";
+import { SearchExclusionButtons } from "./search-exclusion-buttons";
 import { TierBadge } from "./tier-badge";
 import type { SerializedLead, FilterParams } from "./leads-table-client";
 
@@ -227,6 +228,10 @@ export function LeadsGridClient({ leads, totalCount, filterParams }: LeadsGridCl
                           leadId={lead.id}
                           alreadyPushed={lead.outreachPushed}
                           compact
+                        />
+                        <SearchExclusionButtons
+                          leadId={lead.id}
+                          exclusion={(lead.searchExclusion as "DO_NOT_SEARCH" | "WRONG_ICP" | null) ?? null}
                         />
                       </div>
                     </div>

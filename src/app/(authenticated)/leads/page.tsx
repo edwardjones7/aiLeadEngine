@@ -41,6 +41,7 @@ interface LeadsPageProps {
     scoreMax?: string;
     sortBy?: string;
     sortOrder?: string;
+    exclusion?: string;
   }>;
 }
 
@@ -76,8 +77,13 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     : null;
   const effectiveBatchFilter = selectedBatch ? batchFilter : null;
 
-  // Build where clause
-  const where: Record<string, unknown> = {};
+  const exclusionView = params.exclusion === "WRONG_ICP";
+
+  // Build where clause. Wrong-ICP leads live on their own list — the main
+  // view always hides them (they still block re-discovery via dedup).
+  const where: Record<string, unknown> = exclusionView
+    ? { searchExclusion: "WRONG_ICP" }
+    : { OR: [{ searchExclusion: null }, { searchExclusion: "DO_NOT_SEARCH" }] };
   if (statusFilter) where.status = statusFilter;
   if (sourceFilter) where.source = sourceFilter;
   if (timingFilter) where.timingScore = timingFilter;
@@ -89,12 +95,16 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     where.icpScore = scoreFilter;
   }
   if (searchQuery) {
-    where.OR = [
-      { firstName: { contains: searchQuery, mode: "insensitive" } },
-      { lastName: { contains: searchQuery, mode: "insensitive" } },
-      { companyName: { contains: searchQuery, mode: "insensitive" } },
-      { email: { contains: searchQuery, mode: "insensitive" } },
-      { title: { contains: searchQuery, mode: "insensitive" } },
+    where.AND = [
+      {
+        OR: [
+          { firstName: { contains: searchQuery, mode: "insensitive" } },
+          { lastName: { contains: searchQuery, mode: "insensitive" } },
+          { companyName: { contains: searchQuery, mode: "insensitive" } },
+          { email: { contains: searchQuery, mode: "insensitive" } },
+          { title: { contains: searchQuery, mode: "insensitive" } },
+        ],
+      },
     ];
   }
 
@@ -166,6 +176,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     if (params.scoreMax) p.set("scoreMax", params.scoreMax);
     if (params.sortBy) p.set("sortBy", params.sortBy);
     if (params.sortOrder) p.set("sortOrder", params.sortOrder);
+    if (params.exclusion) p.set("exclusion", params.exclusion);
     Object.entries(newParams).forEach(([k, v]) => {
       if (v) p.set(k, v);
       else p.delete(k);
@@ -202,6 +213,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     closeLeadId: l.closeLeadId,
     closeSyncedAt: l.closeSyncedAt?.toISOString() || null,
     outreachPushed: outreachPushedIds.has(l.id),
+    searchExclusion: l.searchExclusion,
     tier: l.tier,
     createdAt: l.createdAt.toISOString(),
   }));
@@ -315,6 +327,18 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                 );
               }
             )}
+            <Link href={buildUrl({ exclusion: exclusionView ? "" : "WRONG_ICP", page: "1" })}>
+              <Badge
+                variant={exclusionView ? "default" : "outline"}
+                className={`cursor-pointer text-xs ${
+                  exclusionView
+                    ? "bg-red-600 hover:bg-red-600"
+                    : "border-red-200 text-red-600"
+                }`}
+              >
+                Wrong ICP
+              </Badge>
+            </Link>
           </div>
         </CardContent>
       </Card>

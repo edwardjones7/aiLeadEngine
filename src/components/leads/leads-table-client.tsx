@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { BulkActionBar } from "./bulk-action-bar";
 import { PushToOutreachButton } from "./push-to-outreach-button";
+import { SearchExclusionButtons } from "./search-exclusion-buttons";
 import { TierBadge } from "./tier-badge";
 import { WebPresencePill } from "./web-presence-pill";
 
@@ -34,6 +35,7 @@ export interface SerializedLead {
   closeSyncedAt?: string | null;
   outreachPushed?: boolean;
   tier?: string | null;
+  searchExclusion?: string | null;
   createdAt: string;
 }
 
@@ -274,11 +276,17 @@ export function LeadsTableClient({ leads, totalCount, filterParams }: LeadsTable
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <PushToOutreachButton
-                        leadId={lead.id}
-                        alreadyPushed={lead.outreachPushed}
-                        compact
-                      />
+                      <div className="flex items-center gap-0.5">
+                        <PushToOutreachButton
+                          leadId={lead.id}
+                          alreadyPushed={lead.outreachPushed}
+                          compact
+                        />
+                        <SearchExclusionButtons
+                          leadId={lead.id}
+                          exclusion={(lead.searchExclusion as "DO_NOT_SEARCH" | "WRONG_ICP" | null) ?? null}
+                        />
+                      </div>
                     </td>
                   </tr>
                 );

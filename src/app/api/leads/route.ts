@@ -30,7 +30,11 @@ export async function GET(request: Request) {
     const sortOrder = searchParams.get("sortOrder") || "desc";
 
     // Build where clause
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = {
+      // Wrong-ICP leads never surface through the API list; they only exist
+      // to block re-discovery and live on the /leads Wrong ICP view.
+      OR: [{ searchExclusion: null }, { searchExclusion: "DO_NOT_SEARCH" }],
+    };
 
     // For MEMBER role, only show assigned leads
     if (session.user.role === "MEMBER") {
@@ -81,13 +85,18 @@ export async function GET(request: Request) {
     }
 
     if (search) {
-      where.OR = [
-        { firstName: { contains: search, mode: "insensitive" } },
-        { lastName: { contains: search, mode: "insensitive" } },
-        { email: { contains: search, mode: "insensitive" } },
-        { companyName: { contains: search, mode: "insensitive" } },
-        { companyDomain: { contains: search, mode: "insensitive" } },
-        { title: { contains: search, mode: "insensitive" } },
+      // AND, not OR — the top-level OR is the wrong-ICP exclusion
+      where.AND = [
+        {
+          OR: [
+            { firstName: { contains: search, mode: "insensitive" } },
+            { lastName: { contains: search, mode: "insensitive" } },
+            { email: { contains: search, mode: "insensitive" } },
+            { companyName: { contains: search, mode: "insensitive" } },
+            { companyDomain: { contains: search, mode: "insensitive" } },
+            { title: { contains: search, mode: "insensitive" } },
+          ],
+        },
       ];
     }
 

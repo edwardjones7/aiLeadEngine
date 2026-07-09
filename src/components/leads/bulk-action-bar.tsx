@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Sparkles, Building2, X, Loader2, ExternalLink, ArrowRightLeft, ShieldCheck, Download } from "lucide-react";
+import { Sparkles, Building2, X, Loader2, ExternalLink, ArrowRightLeft, ShieldCheck, Download, BookmarkCheck, Ban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SerializedLead } from "./leads-table-client";
 
@@ -152,6 +152,36 @@ export function BulkActionBar({
     }
   };
 
+  const handleExclusion = async (exclusion: "DO_NOT_SEARCH" | "WRONG_ICP") => {
+    setLoading(exclusion);
+    setResult(null);
+    try {
+      const res = await fetch("/api/leads/bulk-exclusion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: Array.from(selectedIds), exclusion }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setResult({ type: "error", message: data.error || "Failed to update leads" });
+        return;
+      }
+      setResult({
+        type: "success",
+        message:
+          exclusion === "WRONG_ICP"
+            ? `${data.updated} moved to Wrong ICP — won't be pulled again`
+            : `${data.updated} kept — won't be pulled again`,
+      });
+      onClear();
+      router.refresh();
+    } catch {
+      setResult({ type: "error", message: "Network error" });
+    } finally {
+      setLoading(null);
+    }
+  };
+
   const handleExport = () => {
     const ids = Array.from(selectedIds).join(",");
     const url = `/api/leads/export?ids=${encodeURIComponent(ids)}`;
@@ -235,6 +265,37 @@ export function BulkActionBar({
             <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />
           )}
           CRM Sync
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => handleExclusion("DO_NOT_SEARCH")}
+          disabled={loading !== null}
+          title="Keep these — in our ICP, never pull them in a search again"
+        >
+          {loading === "DO_NOT_SEARCH" ? (
+            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <BookmarkCheck className="mr-1.5 h-3.5 w-3.5" />
+          )}
+          Keep
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => handleExclusion("WRONG_ICP")}
+          disabled={loading !== null}
+          className="border-red-200 text-red-600 hover:bg-red-50"
+          title="Junk — move off the list and never pull again"
+        >
+          {loading === "WRONG_ICP" ? (
+            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Ban className="mr-1.5 h-3.5 w-3.5" />
+          )}
+          Wrong ICP
         </Button>
 
         <Button

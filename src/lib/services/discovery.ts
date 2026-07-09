@@ -340,7 +340,7 @@ export function buildFacebookAdsActorInput(
   const urls = searchTerms.map((term) => ({
     url: `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=US&q=${encodeURIComponent(
       term
-    )}&search_type=keyword_unordered&media_type=all`,
+    )}&search_type=keyword_exact_phrase&media_type=all`,
     method: "GET",
   }));
 
@@ -941,11 +941,42 @@ export async function createLeadsFromApifyDatasetItems(
     batchId?: string;
     maxToCreate?: number;
     source?: string;
+    /**
+     * Relevance gate: when set (e.g. Facebook Ads Library results, which are
+     * fuzzy-matched), a candidate must mention one of these vertical keywords
+     * in its name/industry/description/domain or it is dropped BEFORE a lead
+     * row is created or any scoring tokens are spent.
+     */
+    requireKeywords?: string[];
   }
 ): Promise<ApifyLeadIngestResult> {
-  const parsedCandidates = datasetItems
+  let parsedCandidates = datasetItems
     .map((item) => candidateFromApifyItem(item))
     .filter((candidate): candidate is ApifyLeadCandidate => Boolean(candidate));
+
+  const keywords = (options?.requireKeywords ?? [])
+    .flatMap((k) => {
+      const phrase = k.toLowerCase().trim();
+      // Match the full phrase or any meaningful word of it ("auto detailing"
+      // → also "detailing"); short generic words like "auto" are skipped.
+      const words = phrase.split(/\s+/).filter((w) => w.length >= 5);
+      return [phrase, ...words];
+    })
+    .filter(Boolean);
+  if (keywords.length > 0) {
+    parsedCandidates = parsedCandidates.filter((candidate) => {
+      const haystack = [
+        candidate.companyName,
+        candidate.industry,
+        candidate.companyDescription,
+        candidate.companyDomain,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return keywords.some((k) => haystack.includes(k));
+    });
+  }
 
   if (parsedCandidates.length === 0) {
     return { leadIds: [], parsed: 0, skipped: datasetItems.length, duplicates: 0 };
@@ -974,17 +1005,36 @@ export async function createLeadsFromApifyDatasetItems(
     .map((candidate) => candidate.linkedinUrl?.toLowerCase().trim())
     .filter((value): value is string => Boolean(value));
 
-  const existing = emails.length === 0 && linkedins.length === 0
-    ? []
-    : await prisma.lead.findMany({
-        where: {
-          OR: [
-            ...(emails.length > 0 ? [{ email: { in: emails } }] : []),
-            ...(linkedins.length > 0 ? [{ linkedinUrl: { in: linkedins } }] : []),
-          ],
-        },
-        select: { email: true, linkedinUrl: true },
-      });
+  const domains = selected
+    .map((candidate) => candidate.companyDomain?.toLowerCase().trim())
+    .filter((value): value is string => Boolean(value));
+  const companyNames = selected
+    .map((candidate) => candidate.companyName?.toLowerCase().trim())
+    .filter((value): value is string => Boolean(value));
+
+  // Dedup against EVERY existing lead — including ones flagged
+  // DO_NOT_SEARCH or WRONG_ICP — by email, LinkedIn, domain, or company
+  // name. This is what makes "never pull this again" stick for
+  // company-level leads that have no email or LinkedIn.
+  const existing =
+    emails.length === 0 &&
+    linkedins.length === 0 &&
+    domains.length === 0 &&
+    companyNames.length === 0
+      ? []
+      : await prisma.lead.findMany({
+          where: {
+            OR: [
+              ...(emails.length > 0 ? [{ email: { in: emails } }] : []),
+              ...(linkedins.length > 0 ? [{ linkedinUrl: { in: linkedins } }] : []),
+              ...(domains.length > 0 ? [{ companyDomain: { in: domains } }] : []),
+              ...companyNames.map((name) => ({
+                companyName: { equals: name, mode: "insensitive" as const },
+              })),
+            ],
+          },
+          select: { email: true, linkedinUrl: true, companyDomain: true, companyName: true },
+        });
   const existingEmails = new Set(
     existing
       .map((lead) => lead.email?.toLowerCase().trim())
@@ -995,15 +1045,29 @@ export async function createLeadsFromApifyDatasetItems(
       .map((lead) => lead.linkedinUrl?.toLowerCase().trim())
       .filter((value): value is string => Boolean(value))
   );
+  const existingDomains = new Set(
+    existing
+      .map((lead) => lead.companyDomain?.toLowerCase().trim())
+      .filter((value): value is string => Boolean(value))
+  );
+  const existingNames = new Set(
+    existing
+      .map((lead) => lead.companyName?.toLowerCase().trim())
+      .filter((value): value is string => Boolean(value))
+  );
 
   const leadIds: string[] = [];
   let duplicates = 0;
   for (const candidate of selected) {
     const candidateEmail = candidate.email?.toLowerCase().trim();
     const candidateLinkedin = candidate.linkedinUrl?.toLowerCase().trim();
+    const candidateDomain = candidate.companyDomain?.toLowerCase().trim();
+    const candidateName = candidate.companyName?.toLowerCase().trim();
     if (
       (candidateEmail && existingEmails.has(candidateEmail)) ||
-      (candidateLinkedin && existingLinkedins.has(candidateLinkedin))
+      (candidateLinkedin && existingLinkedins.has(candidateLinkedin)) ||
+      (candidateDomain && existingDomains.has(candidateDomain)) ||
+      (candidateName && existingNames.has(candidateName))
     ) {
       duplicates++;
       continue;
@@ -1035,6 +1099,8 @@ export async function createLeadsFromApifyDatasetItems(
       leadIds.push(lead.id);
       if (candidateEmail) existingEmails.add(candidateEmail);
       if (candidateLinkedin) existingLinkedins.add(candidateLinkedin);
+      if (candidateDomain) existingDomains.add(candidateDomain);
+      if (candidateName) existingNames.add(candidateName);
     } catch {
       // Skip malformed/duplicate rows without failing the whole run.
       duplicates++;
@@ -1920,6 +1986,10 @@ export async function runDiscoveryPipeline(
                 batchId: batch.id,
                 maxToCreate: remaining,
                 source: leadSource,
+                // FB Ads Library search is fuzzy — gate to on-vertical hits
+                ...(isFbAds
+                  ? { requireKeywords: safeParseArray(icp.targetIndustries) as string[] }
+                  : {}),
               }
             );
 

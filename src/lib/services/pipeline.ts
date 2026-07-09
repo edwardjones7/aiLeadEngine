@@ -822,6 +822,10 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
                 batchId: batch.id,
                 maxToCreate: remaining,
                 source: leadSource,
+                // FB Ads Library search is fuzzy — gate to on-vertical hits
+                ...(isFbAds
+                  ? { requireKeywords: safeParseArray(icp.targetIndustries) as string[] }
+                  : {}),
               }
             );
             leadIds = [...leadIds, ...ingested.leadIds];

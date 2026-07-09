@@ -165,6 +165,7 @@ export const leadUpdateSchema = z.object({
     ])
     .optional(),
   assignedToId: z.string().optional().nullable(),
+  searchExclusion: z.enum(["DO_NOT_SEARCH", "WRONG_ICP"]).optional().nullable(),
 });
 
 export type LeadUpdateInput = z.infer<typeof leadUpdateSchema>;

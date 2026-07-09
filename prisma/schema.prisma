@@ -95,6 +95,9 @@ model Lead {
 
   // Status & Workflow
   status              String   @default("DISCOVERED") // DISCOVERED | SCORING | QUALIFIED | DISQUALIFIED | ENRICHING | ENRICHED | SEQUENCED | DEPLOYED | REPLIED | MEETING_BOOKED | NURTURE | REJECTED | ARCHIVED
+  // Discovery suppression: DO_NOT_SEARCH = known/kept lead, never re-pull;
+  // WRONG_ICP = total mismatch, moved off the main list and never re-pulled
+  searchExclusion     String?
   source              String   @default("APOLLO_SEARCH") // APOLLO_SEARCH | APOLLO_TRIGGER | MANUAL_IMPORT | CLOSE_IMPORT
 
   // Close CRM Integration
@@ -129,6 +132,7 @@ model Lead {
   prospects           Prospect[]
 
   @@index([status])
+  @@index([searchExclusion])
   @@index([icpScore])
   @@index([assignedToId])
   @@index([companyDomain])
