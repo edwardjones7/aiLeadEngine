@@ -68,7 +68,7 @@ export function PushToOutreachButton({
           : "before";
         if (
           window.confirm(
-            `This lead was already pushed to the outreach sheet (${pushedAt}). Push again as a new row?`
+            `${data.error || "This lead is already on that sheet"} (${pushedAt}). Push again as a new row?`
           )
         ) {
           await push(repId, true);

@@ -64,21 +64,27 @@ export async function POST(
       }
     }
 
-    // Guard against pushing the same lead onto the call list twice
-    const existingPush = await prisma.activity.findFirst({
-      where: { leadId: id, type: OUTREACH_PUSH_ACTIVITY_TYPE },
+    // Guard against duplicates per DESTINATION: pushing to your own list and
+    // pushing to a rep's sheet are separate — only block a repeat of the same
+    // destination. Checks live rows, so a deleted row can be re-pushed.
+    const existingRow = await prisma.prospect.findFirst({
+      where: { leadId: id, repId: rep?.id ?? null },
       orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
     });
-    if (existingPush && !force) {
+    if (existingRow && !force) {
       return NextResponse.json(
         {
-          error: "Lead was already pushed to the outreach sheet",
+          error: rep
+            ? `This lead is already on ${rep.name}'s sheet`
+            : "This lead is already on the outreach sheet",
           alreadyPushed: true,
-          pushedAt: existingPush.createdAt,
+          pushedAt: existingRow.createdAt,
         },
         { status: 409 }
       );
     }
+    const existingPush = existingRow;
 
     const result = await pushLeadToOutreachSheet(lead, config);
     if (!result.success) {
