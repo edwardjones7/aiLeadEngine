@@ -93,6 +93,8 @@ export async function searchWeb(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    // A hung search must fail the one query, never wedge a pipeline run.
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
@@ -167,6 +169,8 @@ export async function searchPlaces(options: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    // A hung search must fail the one query, never wedge a pipeline run.
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
