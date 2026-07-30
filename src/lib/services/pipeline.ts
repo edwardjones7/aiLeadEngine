@@ -27,6 +27,7 @@ import {
 import { syncLeadToClose, loadCloseSyncConfig, type SyncResult } from "./close";
 import { resolveCloseApiKey } from "./close-key";
 import { parseApifyAgentIds, runApifyAgent } from "./apify";
+import { discoverPlacesForIcp } from "./serper";
 import type { EnrichmentFeatures } from "./enrichment-provider";
 
 // ============================================================
@@ -617,6 +618,16 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
       configuredApifyDiscoveryActorRaw
     );
 
+    // Serper Places is the primary company discovery source (on by default;
+    // disable with setting serperPlacesDiscoveryEnabled=false).
+    const useSerperPlaces = parseBooleanSetting(
+      await getSystemSetting("serperPlacesDiscoveryEnabled"),
+      true
+    );
+    if (useSerperPlaces) {
+      addLog(progress, "Serper Places discovery source enabled (primary company source)");
+    }
+
     if (useApifyDiscovery) {
       if (configuredApifyDiscoveryActorIds.length > 0) {
         addLog(
@@ -725,9 +736,9 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
 
     addLog(progress, `Apollo enrichment: ${allPeople.length} contacts with full data`, "success");
 
-    if (allPeople.length === 0 && !useApifyDiscovery) {
+    if (allPeople.length === 0 && !useApifyDiscovery && !useSerperPlaces) {
       progress.phase = "COMPLETE";
-      addLog(progress, "No contacts after Apollo enrichment and Apify discovery is disabled — pipeline complete", "warn");
+      addLog(progress, "No contacts after Apollo enrichment and no other discovery source is enabled — pipeline complete", "warn");
       await updateJobProgress(jobId, progress);
       return buildResult(jobId, progress, startTime);
     }
@@ -748,11 +759,62 @@ export async function runFullPipeline(options: PipelineOptions): Promise<Pipelin
     let leadIds = await createLeads(newPeople, userId, batch.id);
     addLog(progress, `Created ${leadIds.length} Apollo lead records`, "success");
 
+    // ---- Serper Places: primary company discovery source ----
+    // Same Google Maps signals the Apify actor scrapes (rating, review
+    // count, website, phone, category) at ~1 credit per ~10 places.
+    if (useSerperPlaces && leadIds.length < maxLeads) {
+      const remaining = maxLeads - leadIds.length;
+      const placesPageKey = `serperPlacesPage_${icp.id}`;
+      const placesPage =
+        Math.max(1, parseInt((await getSystemSetting(placesPageKey)) || "1", 10) || 1);
+      addLog(
+        progress,
+        `Searching Google Places via Serper for up to ${remaining} leads (page ${placesPage})...`
+      );
+      await updateJobProgress(jobId, progress);
+
+      try {
+        const placeItems = await discoverPlacesForIcp({
+          verticals: safeParseArray(icp.targetIndustries),
+          locations: icp.targetLocations ? safeParseArray(icp.targetLocations) : [],
+          targetCount: remaining,
+          page: placesPage,
+          onLog: (message) => addLog(progress, message),
+        });
+
+        progress.searched += placeItems.length;
+        await updateJobProgress(jobId, progress);
+
+        const ingested = await createLeadsFromApifyDatasetItems(placeItems, userId, {
+          batchId: batch.id,
+          maxToCreate: remaining,
+          source: "GOOGLE_MAPS",
+        });
+        leadIds = [...leadIds, ...ingested.leadIds];
+        addLog(
+          progress,
+          `Serper Places: ${ingested.leadIds.length} leads created (${ingested.parsed} parsed, ${ingested.duplicates} duplicates, ${ingested.skipped} skipped)`,
+          ingested.leadIds.length > 0 ? "success" : "warn"
+        );
+
+        // Rotate the page cursor so the next run pulls fresh places.
+        await prisma.systemSetting.upsert({
+          where: { key: placesPageKey },
+          create: { key: placesPageKey, value: String((placesPage % 3) + 1) },
+          update: { value: String((placesPage % 3) + 1) },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Serper Places discovery failed";
+        progress.errors.push({ phase: "SEARCHING", message: `Serper Places: ${message}` });
+        addLog(progress, `Serper Places discovery failed: ${message}`, "warn");
+      }
+    }
+
     if (useApifyDiscovery) {
       if (configuredApifyDiscoveryActorIds.length === 0) {
         addLog(progress, "Apify discovery source enabled but no actor IDs configured — skipping", "warn");
       } else if (leadIds.length >= maxLeads) {
-        addLog(progress, "Apollo already reached max leads — skipping Apify discovery source");
+        addLog(progress, "Discovery limit already reached — skipping Apify discovery source");
       } else {
         for (let actorIndex = 0; actorIndex < configuredApifyDiscoveryActorIds.length; actorIndex++) {
           if (leadIds.length >= maxLeads) break;

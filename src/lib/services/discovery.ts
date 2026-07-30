@@ -20,6 +20,7 @@ import {
   type EnrichmentFeatures,
 } from "./enrichment-provider";
 import { parseApifyAgentIds, runApifyAgent } from "./apify";
+import { discoverPlacesForIcp } from "./serper";
 import {
   hasAnySourceData,
   hasMeaningfulEnrichmentContent,
@@ -1911,12 +1912,70 @@ export async function runDiscoveryPipeline(
       addLog(progress, "No net-new Apollo leads found (duplicates exhausted)", "warn");
     }
 
-    // ---- Optional: Apify actor as additional discovery source ----
+    // ---- Serper Places: primary company discovery source ----
+    // Same Google Maps signals the Apify actor scrapes (rating, review
+    // count, website, phone, category) at ~1 credit per ~10 places.
+    // On by default; disable with setting serperPlacesDiscoveryEnabled=false.
+    const useSerperPlaces = parseBooleanSetting(
+      await getSystemSetting("serperPlacesDiscoveryEnabled"),
+      true
+    );
+    if (useSerperPlaces && leadIds.length < dailyLimit) {
+      const remaining = dailyLimit - leadIds.length;
+      const placesPageKey = `serperPlacesPage_${icp.id}`;
+      const placesPage =
+        Math.max(1, parseInt((await getSystemSetting(placesPageKey)) || "1", 10) || 1);
+      addLog(
+        progress,
+        `Searching Google Places via Serper for up to ${remaining} leads (page ${placesPage})...`
+      );
+      await updateJobProgress(jobId, progress);
+
+      try {
+        const placeItems = await discoverPlacesForIcp({
+          verticals: safeParseArray(icp.targetIndustries) as string[],
+          locations: icp.targetLocations
+            ? (safeParseArray(icp.targetLocations) as string[])
+            : [],
+          targetCount: remaining,
+          page: placesPage,
+          onLog: (message) => addLog(progress, message),
+        });
+
+        progress.searched += placeItems.length;
+        await updateJobProgress(jobId, progress);
+
+        const ingested = await createLeadsFromApifyDatasetItems(placeItems, userId, {
+          batchId: batch.id,
+          maxToCreate: remaining,
+          source: "GOOGLE_MAPS",
+        });
+        leadIds.push(...ingested.leadIds);
+        addLog(
+          progress,
+          `Serper Places: ${ingested.leadIds.length} leads created (${ingested.parsed} parsed, ${ingested.duplicates} duplicates, ${ingested.skipped} skipped)`,
+          ingested.leadIds.length > 0 ? "success" : "warn"
+        );
+
+        // Rotate the page cursor so the next run pulls fresh places.
+        await prisma.systemSetting.upsert({
+          where: { key: placesPageKey },
+          create: { key: placesPageKey, value: String((placesPage % 3) + 1) },
+          update: { value: String((placesPage % 3) + 1) },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Serper Places discovery failed";
+        errors.push({ phase: "SEARCHING", message: `Serper Places: ${message}` });
+        addLog(progress, `Serper Places discovery failed: ${message}`, "warn");
+      }
+    }
+
+    // ---- Optional: Apify actor as fallback discovery source ----
     if (useApifyDiscovery) {
       if (configuredApifyDiscoveryActorIds.length === 0) {
         addLog(progress, "Apify discovery source enabled but no actor IDs configured — skipping", "warn");
       } else if (leadIds.length >= dailyLimit) {
-        addLog(progress, "Apollo already reached discovery limit — skipping Apify discovery source");
+        addLog(progress, "Discovery limit already reached — skipping Apify discovery source");
       } else {
         for (let actorIndex = 0; actorIndex < configuredApifyDiscoveryActorIds.length; actorIndex++) {
           if (leadIds.length >= dailyLimit) break;
@@ -2011,7 +2070,7 @@ export async function runDiscoveryPipeline(
     progress.created = leadIds.length;
 
     if (leadIds.length === 0) {
-      addLog(progress, "No new leads created from Apollo or Apify sources.", "warn");
+      addLog(progress, "No new leads created from Apollo, Serper Places, or Apify sources.", "warn");
       progress.phase = "COMPLETE";
       await updateJobProgress(jobId, progress);
       return {
