@@ -8,7 +8,7 @@ type Notification = {
 
 /** Which webhook channel to post to. Falls back to DISCORD_WEBHOOK_URL if the
  *  channel-specific var isn't set, so a single legacy var keeps working. */
-type Channel = "contacts" | "subscribers" | "leads" | "sales";
+type Channel = "contacts" | "subscribers" | "leads" | "sales" | "bookings";
 
 const BRAND_PURPLE = 0xa200ff;
 
@@ -21,7 +21,9 @@ function webhookFor(channel: Channel): string | undefined {
         ? process.env.DISCORD_WEBHOOK_URL_LEADS || process.env.DISCORD_WEBHOOK_URL_LEAD
         : channel === "sales"
           ? process.env.DISCORD_WEBHOOK_URL_SALES || process.env.DISCORD_WEBHOOK_URL_SALE
-          : process.env.DISCORD_WEBHOOK_URL_SUBSCRIBERS || process.env.DISCORD_WEBHOOK_URL_SUBSCRIBER;
+          : channel === "bookings"
+            ? process.env.DISCORD_WEBHOOK_URL_BOOKINGS || process.env.DISCORD_WEBHOOK_URL_BOOKING
+            : process.env.DISCORD_WEBHOOK_URL_SUBSCRIBERS || process.env.DISCORD_WEBHOOK_URL_SUBSCRIBER;
   return specific || process.env.DISCORD_WEBHOOK_URL;
 }
 
