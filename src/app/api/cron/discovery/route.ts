@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { runFullPipeline } from "@/lib/services/pipeline";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
-// Vercel serverless function timeout — scheduled discovery can run up to 15 min
-export const maxDuration = 60;
+// Vercel function ceiling (Fluid Compute max) — waitUntil work is bounded by this
+export const maxDuration = 800;
 
 /**
  * POST /api/cron/discovery
@@ -139,7 +140,7 @@ export async function POST(request: Request) {
     const closeKeyResult = await resolveCloseApiKey();
 
     // Fire and forget
-    runFullPipeline({
+    waitUntil(runFullPipeline({
       icpId: icp.id,
       maxLeads: remaining,
       expandCompanies: true,
@@ -159,7 +160,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {

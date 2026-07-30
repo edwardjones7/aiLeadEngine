@@ -3,9 +3,10 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { runTriggerScan } from "@/lib/services/trigger-scanner";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — trigger scan can be long-running
-export const maxDuration = 60;
+export const maxDuration = 800;
 
 /**
  * POST /api/cron/trigger-scan
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget
-    runTriggerScan(job.id).catch(async (error) => {
+    waitUntil(runTriggerScan(job.id).catch(async (error) => {
       console.error("Trigger scan failed:", error);
       await prisma.backgroundJob
         .update({
@@ -81,7 +82,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       { jobId: job.id, message: "Trigger scan started", configCount },

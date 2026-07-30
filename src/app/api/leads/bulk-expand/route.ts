@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { runCompanyExpansion } from "@/lib/services/bulk-operations";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — expansion needs up to 10 min
-export const maxDuration = 60;
+export const maxDuration = 800;
 
 const bulkExpandSchema = z.object({
   ids: z
@@ -145,7 +146,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget
-    runCompanyExpansion({
+    waitUntil(runCompanyExpansion({
       domains,
       icpId: icp.id,
       batchId: batch.id,
@@ -163,7 +164,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {

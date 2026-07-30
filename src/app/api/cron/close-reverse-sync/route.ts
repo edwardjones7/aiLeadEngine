@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { reverseSync } from "@/lib/services/close";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
+
+// Reverse sync pages through Close leads — keep the invocation alive long enough.
+export const maxDuration = 800;
 
 const STALE_REVERSE_SYNC_MS = 45 * 60 * 1000;
 
@@ -76,7 +80,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget
-    reverseSync(job.id).catch(async (error) => {
+    waitUntil(reverseSync(job.id).catch(async (error) => {
       console.error("Close reverse sync failed:", error);
       await prisma.backgroundJob
         .update({
@@ -88,7 +92,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {

@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { runBulkEnrichment } from "@/lib/services/bulk-operations";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — bulk enrichment needs up to 10 min
-export const maxDuration = 60;
+export const maxDuration = 800;
 
 const bulkEnrichSchema = z.object({
   ids: z
@@ -111,7 +112,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget
-    runBulkEnrichment({
+    waitUntil(runBulkEnrichment({
       leadIds,
       userId: session.user.id,
       jobId: job.id,
@@ -133,7 +134,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {

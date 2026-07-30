@@ -5,9 +5,10 @@ import { z } from "zod";
 import { batchSyncToClose } from "@/lib/services/close";
 import { resolveCloseApiKey } from "@/lib/services/close-key";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — batch sync may take several minutes
-export const maxDuration = 60;
+export const maxDuration = 800;
 const STALE_CLOSE_SYNC_MS = 45 * 60 * 1000;
 
 const batchSyncSchema = z.object({
@@ -96,7 +97,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget
-    batchSyncToClose(ids, session.user.id, job.id).catch(async (error) => {
+    waitUntil(batchSyncToClose(ids, session.user.id, job.id).catch(async (error) => {
       console.error("Batch Close sync failed:", error);
       await prisma.backgroundJob
         .update({
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {

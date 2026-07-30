@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { runDiscoveryPipeline } from "@/lib/services/discovery";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — pipeline needs up to 10 min
-export const maxDuration = 60;
+export const maxDuration = 800;
 
 const discoverSchema = z.object({
   icpId: z.string().optional(),
@@ -138,7 +139,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget — pipeline updates the job record as it progresses
-    runDiscoveryPipeline({
+    waitUntil(runDiscoveryPipeline({
       icpId: icpCheck.id,
       maxLeads: parsed.data.maxLeads,
       userId: session.user.id,
@@ -164,7 +165,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {

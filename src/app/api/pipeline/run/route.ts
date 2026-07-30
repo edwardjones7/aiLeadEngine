@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { runFullPipeline } from "@/lib/services/pipeline";
 import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
+import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — full pipeline needs up to 15 min
-export const maxDuration = 60;
+export const maxDuration = 800;
 
 const pipelineSchema = z.object({
   icpId: z.string().optional(),
@@ -155,7 +156,7 @@ export async function POST(request: Request) {
     });
 
     // Fire and forget
-    runFullPipeline({
+    waitUntil(runFullPipeline({
       icpId: icpCheck.id,
       maxLeads: parsed.data.maxLeads,
       expandCompanies: parsed.data.expandCompanies,
@@ -183,7 +184,7 @@ export async function POST(request: Request) {
           },
         })
         .catch(() => {});
-    });
+    }));
 
     return NextResponse.json(
       {
