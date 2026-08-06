@@ -7,7 +7,9 @@ import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 import { waitUntil } from "@vercel/functions";
 
 // Vercel function ceiling (Fluid Compute max) — waitUntil work is bounded by this
-export const maxDuration = 800;
+// Capped at the Hobby plan ceiling (300s). Raising this above 300 fails the
+// deploy with invalid_max_duration; Pro allows up to 800.
+export const maxDuration = 300;
 
 /**
  * POST /api/cron/discovery

@@ -9,6 +9,7 @@ import { notifyDiscord } from "@/lib/discord";
 import { sendBookingConfirmationEmail } from "@/lib/email";
 import { BOOKING_CONFIG } from "@/lib/booking-config";
 import { formatWhen, googleCalendarUrl, manageUrl } from "@/lib/booking-format";
+import { guardPublicForm, guardFailureResponse } from "@/lib/bot-guard";
 
 export const runtime = "nodejs";
 
@@ -26,14 +27,12 @@ export async function POST(req: NextRequest) {
     return withCors(req, NextResponse.json({ ok: false, error: "bad_body" }, { status: 400 }));
   }
 
-  // Bot traps — silently drop with a fake success so bots don't learn.
-  //  1. Honeypot: the hidden _gotcha field only bots fill (mirrors /api/contact).
-  //  2. Time-trap: a real person can't select a slot, fill the form, and submit
-  //     in under ~0.8s; a script can. form_ms is the ms between the details form
-  //     appearing and submit. Missing/invalid (non-form clients) is not penalized.
-  const formMs = Number(body.form_ms);
-  if (String(body._gotcha || "").trim() || (Number.isFinite(formMs) && formMs >= 0 && formMs < 800)) {
-    return withCors(req, NextResponse.json({ ok: true }));
+  // Shared bot traps (honeypot, time-trap, origin, rate limit, Turnstile).
+  // requireFormMs stays off here: a slot can legitimately be picked well before
+  // the details form is touched, so a missing form_ms isn't itself suspicious.
+  const guard = await guardPublicForm(req, body, { bucket: "booking" });
+  if (!guard.ok) {
+    return guardFailureResponse(req, guard);
   }
 
   const name = String(body.name || "").trim();

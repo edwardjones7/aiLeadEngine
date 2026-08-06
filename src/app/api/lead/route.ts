@@ -4,6 +4,7 @@ import { clientIp, hashIp } from "@/lib/track-headers";
 import { preflight, withCors } from "@/lib/cors";
 import { notifyDiscord } from "@/lib/discord";
 import { sendLeadUnlockEmail } from "@/lib/email";
+import { guardPublicForm, guardFailureResponse, canonicalEmail } from "@/lib/bot-guard";
 
 export const runtime = "nodejs";
 
@@ -21,8 +22,14 @@ export async function POST(req: NextRequest) {
     return withCors(req, NextResponse.json({ ok: false, error: "bad_body" }, { status: 400 }));
   }
 
+  // Also sends mail to whatever address it's handed, so it gets the same guard.
+  const guard = await guardPublicForm(req, body, { bucket: "lead", requireFormMs: true });
+  if (!guard.ok) {
+    return guardFailureResponse(req, guard);
+  }
+
   const name = String(body.name || "").trim().slice(0, 120);
-  const email = String(body.email || "").trim().toLowerCase();
+  const email = canonicalEmail(String(body.email || "").trim().toLowerCase());
   const sourcePath = body.source_path ? String(body.source_path).trim().slice(0, 300) : null;
   const utmSource = body.utm_source ? String(body.utm_source).trim().slice(0, 80) : null;
   const utmMedium = body.utm_medium ? String(body.utm_medium).trim().slice(0, 80) : null;

@@ -7,7 +7,9 @@ import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — full pipeline needs up to 15 min
-export const maxDuration = 800;
+// Capped at the Hobby plan ceiling (300s). Raising this above 300 fails the
+// deploy with invalid_max_duration; Pro allows up to 800.
+export const maxDuration = 300;
 
 const pipelineSchema = z.object({
   icpId: z.string().optional(),

@@ -7,7 +7,9 @@ import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 import { waitUntil } from "@vercel/functions";
 
 // Vercel serverless function timeout — bulk enrichment needs up to 10 min
-export const maxDuration = 800;
+// Capped at the Hobby plan ceiling (300s). Raising this above 300 fails the
+// deploy with invalid_max_duration; Pro allows up to 800.
+export const maxDuration = 300;
 
 const bulkEnrichSchema = z.object({
   ids: z

@@ -7,7 +7,9 @@ import { findActiveJobReapingStale } from "@/lib/services/job-reaper";
 import { waitUntil } from "@vercel/functions";
 
 // Reverse sync pages through Close leads — keep the invocation alive long enough.
-export const maxDuration = 800;
+// Capped at the Hobby plan ceiling (300s). Raising this above 300 fails the
+// deploy with invalid_max_duration; Pro allows up to 800.
+export const maxDuration = 300;
 
 const STALE_REVERSE_SYNC_MS = 45 * 60 * 1000;
 
