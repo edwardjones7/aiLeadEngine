@@ -3,6 +3,7 @@ import { getSupabase } from "@/lib/supabase";
 import { preflight, withCors } from "@/lib/cors";
 import { notifyDiscord } from "@/lib/discord";
 import { sendContactAckEmail } from "@/lib/email";
+import { guardPublicForm, guardFailureResponse } from "@/lib/bot-guard";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,13 @@ export async function POST(req: NextRequest) {
     body = await req.json();
   } catch {
     return withCors(req, NextResponse.json({ ok: false, error: "bad_body" }, { status: 400 }));
+  }
+
+  // Every bot layer runs before we touch the database or send anything. A
+  // rejection returns a fake success: nothing is stored, nobody is emailed.
+  const guard = await guardPublicForm(req, body, { bucket: "contact", requireFormMs: true });
+  if (!guard.ok) {
+    return guardFailureResponse(req, guard);
   }
 
   const name = String(body.name || "").trim();

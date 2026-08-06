@@ -5,6 +5,7 @@ import { preflight, withCors } from "@/lib/cors";
 import { notifyDiscord } from "@/lib/discord";
 import { sendSubscribeWelcomeEmail } from "@/lib/email";
 import { unsubscribeUrl } from "@/lib/unsubscribe";
+import { guardPublicForm, guardFailureResponse, canonicalEmail } from "@/lib/bot-guard";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,14 @@ export async function POST(req: NextRequest) {
     return withCors(req, NextResponse.json({ ok: false, error: "bad_body" }, { status: 400 }));
   }
 
-  const email = String(body.email || "").trim().toLowerCase();
+  // This endpoint is the prime list-bombing target: one POST makes us mail a
+  // stranger. Guard before anything is stored or sent.
+  const guard = await guardPublicForm(req, body, { bucket: "subscribe", requireFormMs: true });
+  if (!guard.ok) {
+    return guardFailureResponse(req, guard);
+  }
+
+  const email = canonicalEmail(String(body.email || "").trim().toLowerCase());
   const sourcePath = body.source_path ? String(body.source_path).trim().slice(0, 300) : null;
 
   if (!EMAIL_RE.test(email) || email.length > 200) {
