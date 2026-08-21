@@ -9,7 +9,7 @@ import { notifyDiscord } from "@/lib/discord";
 import { sendBookingConfirmationEmail } from "@/lib/email";
 import { BOOKING_CONFIG } from "@/lib/booking-config";
 import { formatWhen, googleCalendarUrl, manageUrl } from "@/lib/booking-format";
-import { guardPublicForm, guardFailureResponse } from "@/lib/bot-guard";
+import { guardPublicForm, guardFailureResponse, isTrustedServerClient } from "@/lib/bot-guard";
 
 export const runtime = "nodejs";
 
@@ -27,12 +27,24 @@ export async function POST(req: NextRequest) {
     return withCors(req, NextResponse.json({ ok: false, error: "bad_body" }, { status: 400 }));
   }
 
-  // Shared bot traps (honeypot, time-trap, origin, rate limit, Turnstile).
-  // requireFormMs stays off here: a slot can legitimately be picked well before
-  // the details form is touched, so a missing form_ms isn't itself suspicious.
-  const guard = await guardPublicForm(req, body, { bucket: "booking" });
-  if (!guard.ok) {
-    return guardFailureResponse(req, guard);
+  // Our own server booking on a caller's behalf (the AI receptionist, over the
+  // phone). It has no browser, so it fails the origin gate and can't produce a
+  // Turnstile token; it proves itself with a shared secret instead. Every trap
+  // below assumes a browser on our own site, so a trusted client skips them all
+  // — and still goes through the same validation, slot check, and booking path
+  // as the web form. Nothing about the booking itself is trusted, only the
+  // caller's identity.
+  const trusted = isTrustedServerClient(req);
+  if (trusted) {
+    console.log("[booking] trusted server client (x-booking-key) — skipping bot guard");
+  } else {
+    // Shared bot traps (honeypot, time-trap, origin, rate limit, Turnstile).
+    // requireFormMs stays off here: a slot can legitimately be picked well before
+    // the details form is touched, so a missing form_ms isn't itself suspicious.
+    const guard = await guardPublicForm(req, body, { bucket: "booking" });
+    if (!guard.ok) {
+      return guardFailureResponse(req, guard);
+    }
   }
 
   const name = String(body.name || "").trim();

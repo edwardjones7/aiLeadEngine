@@ -1,4 +1,5 @@
 import "server-only";
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { withCors } from "@/lib/cors";
 import { clientIp } from "@/lib/track-headers";
@@ -30,6 +31,35 @@ import { clientIp } from "@/lib/track-headers";
 export type GuardVerdict =
   | { ok: true }
   | { ok: false; reason: "honeypot" | "time_trap" | "origin" | "rate_limit" | "turnstile" };
+
+/**
+ * A trusted server-to-server caller, identified by a shared secret header.
+ *
+ * Every layer above assumes a browser on our own site. The AI receptionist
+ * books over the phone from a Node process: no Origin, no Referer, and no way
+ * to mint a Turnstile token. It was therefore failing the origin gate and
+ * getting the deliberately-fake `{ ok: true }` back — so callers were told
+ * "you're booked" while nothing was written. This is the supported way for our
+ * own server to book: it proves identity with a secret instead of with a
+ * browser.
+ *
+ * Unset `BOOKING_API_KEY` means "no trusted clients", never "trust everyone" —
+ * the opposite of turnstileOk's fail-open, and deliberately so: this bypasses
+ * every bot defence, so a missing key must fail CLOSED.
+ */
+export function isTrustedServerClient(req: NextRequest): boolean {
+  const expected = process.env.BOOKING_API_KEY;
+  if (!expected) return false;
+  const provided = req.headers.get("x-booking-key");
+  if (!provided) return false;
+
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  // timingSafeEqual throws on a length mismatch, so check it first. The length
+  // is not the secret; the bytes are.
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 /** Minimum plausible ms between a human touching the form and submitting. */
 const MIN_FORM_MS = 800;
@@ -205,6 +235,16 @@ export async function guardPublicForm(
  * their message.
  */
 export function guardFailureResponse(req: NextRequest, verdict: { reason: string }): NextResponse {
+  // Silent to the CALLER, never silent to us. The fake ok:true is what kept a
+  // real integration failing unnoticed for weeks: our own receptionist was
+  // being rejected at the origin gate and reporting success to callers, and
+  // nothing anywhere said so. Logging the reason server-side costs a bot
+  // nothing — it can't read our logs — and makes the next one obvious.
+  console.warn(
+    `[bot-guard] rejected ${req.method} ${new URL(req.url).pathname}: ${verdict.reason} ` +
+      `(origin=${req.headers.get("origin") ?? "none"}, referer=${req.headers.get("referer") ? "present" : "none"}) ` +
+      `→ responding ${verdict.reason === "turnstile" ? "403" : "fake ok:true"}`,
+  );
   if (verdict.reason === "turnstile") {
     return withCors(
       req,
