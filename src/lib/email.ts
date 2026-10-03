@@ -2,6 +2,8 @@
  *  Used by /api/lead to deliver the guide PDF + Discord invite. */
 
 const BRAND_PURPLE = "#a200ff";
+/** #a200ff fails AA as text on black; set coloured type in this instead. */
+const BRAND_PURPLE_TEXT = "#c466ff";
 
 type UnlockEmail = {
   name: string;
@@ -207,7 +209,9 @@ async function sendViaResend(to: string, subject: string, html: string): Promise
   }
 }
 
-/** Welcome email for new newsletter subscribers. Never throws. */
+/** Welcome email for new newsletter subscribers. Never throws.
+ *  The newsletter is the elenos.ai blog delivered by email, so this points at
+ *  the blog and makes one promise: new posts, usually weekly. */
 export async function sendSubscribeWelcomeEmail({
   email,
   unsubscribeUrl,
@@ -215,29 +219,24 @@ export async function sendSubscribeWelcomeEmail({
   email: string;
   unsubscribeUrl: string;
 }): Promise<SendResult> {
-  const discordUrl = process.env.DISCORD_INVITE_URL;
   const inner = `
-          <p style="margin:0 0 8px;font-family:monospace;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:${BRAND_PURPLE};">You're on the list</p>
-          <h1 style="margin:0 0 16px;font-family:Georgia,serif;font-weight:400;font-size:28px;line-height:1.2;color:#ffffff;">Welcome to the other side.</h1>
+          <p style="margin:0 0 8px;font-family:monospace;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:${BRAND_PURPLE_TEXT};">You're subscribed</p>
+          <h1 style="margin:0 0 16px;font-family:Georgia,serif;font-weight:400;font-size:28px;line-height:1.2;color:#ffffff;">You'll get the next post.</h1>
+          <p style="margin:0 0 16px;font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:rgba(255,255,255,0.72);">
+            Every new post on the Elenos blog lands here. What I built, what broke, and how I got around it. Usually weekly. Nothing else.
+          </p>
           <p style="margin:0 0 28px;font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:rgba(255,255,255,0.72);">
-            No hype, no tool roundups. Occasional dispatches on the AI systems real businesses run to make money — what's working, what's worth copying, and what to ignore.
+            While you wait, the latest one is up now.
           </p>
           <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
-            <tr><td style="padding-bottom:12px;">
-              <a href="https://elenos.ai/learn/" style="display:block;text-align:center;background-color:${BRAND_PURPLE};color:#ffffff;font-family:Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;letter-spacing:1px;text-transform:uppercase;text-decoration:none;padding:14px 24px;border-radius:999px;">Get the free guide →</a>
-            </td></tr>${
-              discordUrl
-                ? `
             <tr><td>
-              <a href="${discordUrl}" style="display:block;text-align:center;background-color:transparent;border:1px solid rgba(255,255,255,0.25);color:#ffffff;font-family:Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;letter-spacing:1px;text-transform:uppercase;text-decoration:none;padding:13px 24px;border-radius:999px;">Join the Discord →</a>
-            </td></tr>`
-                : ""
-            }
+              <a href="https://elenos.ai/blog/" style="display:block;text-align:center;background-color:${BRAND_PURPLE};color:#ffffff;font-family:Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;letter-spacing:1px;text-transform:uppercase;text-decoration:none;padding:14px 24px;border-radius:999px;">Read the blog →</a>
+            </td></tr>
           </table>
           <p style="margin:28px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:13px;line-height:1.6;color:rgba(255,255,255,0.45);">
-            Hit reply anytime — a human reads this inbox. Don't want these? <a href="${unsubscribeUrl}" style="color:rgba(255,255,255,0.45);text-decoration:underline;">Unsubscribe</a>.
+            Hit reply anytime. I read every one. Don't want these? <a href="${unsubscribeUrl}" style="color:rgba(255,255,255,0.45);text-decoration:underline;">Unsubscribe</a>.
           </p>`;
-  return sendViaResend(email, "You're in — Elenos", cardShell(inner));
+  return sendViaResend(email, "You're subscribed · Elenos", cardShell(inner));
 }
 
 /** Acknowledgment for contact-form submissions. Never throws. */
